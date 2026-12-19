@@ -700,20 +700,67 @@ namespace GToolboxLauncher
 
                 if (installAi)
                 {
-                    UpdateUI("5/5+: Installing AI Engine (PyTorch CPU)...", "Downloading PyTorch CPU packages (~250 MB)...", 0, ProgressBarStyle.Marquee);
-                    RunProcess(pythonExe, "-m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu --no-warn-script-location --prefer-binary --default-timeout 180 --retries 5", runtimeDir);
-                    UpdateUI("5/5+: Configuring BasicSR architecture...", "Installing BasicSR components...", 0, ProgressBarStyle.Marquee);
-                    RunProcess(pythonExe, "-m pip install basicsr --no-deps --no-warn-script-location --prefer-binary --default-timeout 180", runtimeDir);
-
                     string aiReqs = Path.Combine(baseDir, "requirements-ai.txt");
-                    UpdateUI("5/5+: Installing AI modules...", "Installing RealESRGAN, Rembg, LaMa, Whisper, Demucs...", 0, ProgressBarStyle.Marquee);
+                    string torchSpec = "torch";
+                    string tvSpec = "torchvision";
+                    string basicsrSpec = "basicsr";
+                    List<string> filteredAiLines = new List<string>();
+
                     if (File.Exists(aiReqs))
                     {
-                        RunProcess(pythonExe, "-m pip install -r \"" + aiReqs + "\" --extra-index-url https://download.pytorch.org/whl/cpu --no-warn-script-location --prefer-binary --default-timeout 180 --retries 5", runtimeDir);
+                        string[] rawLines = File.ReadAllLines(aiReqs);
+                        for (int i = 0; i < rawLines.Length; i++)
+                        {
+                            string line = rawLines[i];
+                            int hashIdx = line.IndexOf('#');
+                            if (hashIdx >= 0) line = line.Substring(0, hashIdx);
+                            line = line.Trim();
+                            if (string.IsNullOrEmpty(line) || line.StartsWith("-")) continue;
+
+                            string[] parts = line.Split(new[] { '=', '<', '>', '[', ';', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                            if (parts.Length == 0) continue;
+                            string pkgName = parts[0].Trim().ToLowerInvariant();
+                            if (pkgName == "torch")
+                            {
+                                torchSpec = line;
+                            }
+                            else if (pkgName == "torchvision")
+                            {
+                                tvSpec = line;
+                            }
+                            else if (pkgName == "basicsr")
+                            {
+                                basicsrSpec = line;
+                            }
+                            else
+                            {
+                                filteredAiLines.Add(line);
+                            }
+                        }
+                    }
+
+                    UpdateUI("5/5+: Installing AI Engine (PyTorch CPU)...", "Downloading PyTorch CPU packages (~250 MB)...", 0, ProgressBarStyle.Marquee);
+                    RunProcess(pythonExe, "-m pip install " + SecurityHelper.QuoteWindowsArg(torchSpec) + " " + SecurityHelper.QuoteWindowsArg(tvSpec) + " --index-url https://download.pytorch.org/whl/cpu --no-warn-script-location --prefer-binary --default-timeout 180 --retries 5", runtimeDir);
+                    UpdateUI("5/5+: Configuring BasicSR architecture...", "Installing BasicSR components...", 0, ProgressBarStyle.Marquee);
+                    RunProcess(pythonExe, "-m pip install " + SecurityHelper.QuoteWindowsArg(basicsrSpec) + " --no-deps --no-warn-script-location --prefer-binary --default-timeout 180", runtimeDir);
+
+                    UpdateUI("5/5+: Installing AI modules...", "Installing RealESRGAN, Rembg, LaMa, Whisper, Demucs...", 0, ProgressBarStyle.Marquee);
+                    if (filteredAiLines.Count > 0)
+                    {
+                        string tempReqPath = Path.Combine(Path.GetTempPath(), "gtoolbox-ai-reqs-" + Guid.NewGuid().ToString("N") + ".txt");
+                        try
+                        {
+                            File.WriteAllLines(tempReqPath, filteredAiLines.ToArray(), new UTF8Encoding(false));
+                            RunProcess(pythonExe, "-m pip install --upgrade-strategy only-if-needed -r " + SecurityHelper.QuoteWindowsArg(tempReqPath) + " --no-warn-script-location --prefer-binary --default-timeout 180 --retries 5", runtimeDir);
+                        }
+                        finally
+                        {
+                            try { if (File.Exists(tempReqPath)) File.Delete(tempReqPath); } catch { }
+                        }
                     }
                     else
                     {
-                        RunProcess(pythonExe, "-m pip install realesrgan rembg simple-lama-inpainting faster-whisper demucs --no-warn-script-location --prefer-binary --default-timeout 180 --retries 5", runtimeDir);
+                        RunProcess(pythonExe, "-m pip install --upgrade-strategy only-if-needed \"numpy>=1.24,<2\" \"opencv-python>=4.8,<4.12\" realesrgan rembg simple-lama-inpainting faster-whisper demucs --no-warn-script-location --prefer-binary --default-timeout 180 --retries 5", runtimeDir);
                     }
                 }
 
@@ -747,6 +794,7 @@ namespace GToolboxLauncher
                             DialogResult dr = MessageBox.Show(msg, "G-Toolbox Setup Error", MessageBoxButtons.YesNo, MessageBoxIcon.Error);
                             if (dr == DialogResult.Yes)
                             {
+                                Program.ReleaseSingleInstanceMutex();
                                 SecurityHelper.RestartAsAdministrator(launchArgs);
                                 this.DialogResult = DialogResult.Cancel;
                                 this.Close();
@@ -1148,6 +1196,7 @@ namespace GToolboxLauncher
                     DialogResult dr = MessageBox.Show("G-Toolbox was blocked by Windows Application Control policies (Smart App Control / c10.dll).\n\nWould you like to restart G-Toolbox as Administrator to resolve this?" + details, "G-Toolbox Security Policy Block", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                     if (dr == DialogResult.Yes)
                     {
+                        Program.ReleaseSingleInstanceMutex();
                         SecurityHelper.RestartAsAdministrator(launchArgs);
                     }
                 }
@@ -1222,6 +1271,27 @@ namespace GToolboxLauncher
     // ═════════════════════════════════════════════════════════════════════════
     static class Program
     {
+        private static readonly object _mutexLock = new object();
+        private static Mutex _singleInstanceMutex;
+        private static bool _ownsSingleInstanceMutex;
+
+        internal static void ReleaseSingleInstanceMutex()
+        {
+            lock (_mutexLock)
+            {
+                if (_singleInstanceMutex != null)
+                {
+                    if (_ownsSingleInstanceMutex)
+                    {
+                        try { _singleInstanceMutex.ReleaseMutex(); } catch { }
+                        _ownsSingleInstanceMutex = false;
+                    }
+                    try { _singleInstanceMutex.Dispose(); } catch { }
+                    _singleInstanceMutex = null;
+                }
+            }
+        }
+
         [STAThread]
         static void Main(string[] args)
         {
@@ -1233,14 +1303,35 @@ namespace GToolboxLauncher
             string mutexName = "Local\\GToolboxLauncher_" + mutexId;
 
             bool createdNew;
-            using (Mutex singleInstanceMutex = new Mutex(true, mutexName, out createdNew))
+            Mutex singleInstanceMutex = new Mutex(true, mutexName, out createdNew);
+            bool ownsMutex = createdNew;
+            if (!ownsMutex)
             {
-                if (!createdNew)
+                try
                 {
-                    MessageBox.Show("G-Toolbox is already starting or running from this folder.", "G-Toolbox", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
+                    ownsMutex = singleInstanceMutex.WaitOne(2500);
                 }
+                catch (AbandonedMutexException)
+                {
+                    ownsMutex = true;
+                }
+            }
 
+            if (!ownsMutex)
+            {
+                singleInstanceMutex.Dispose();
+                MessageBox.Show("G-Toolbox is already starting or running from this folder.", "G-Toolbox", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            lock (_mutexLock)
+            {
+                _singleInstanceMutex = singleInstanceMutex;
+                _ownsSingleInstanceMutex = true;
+            }
+
+            try
+            {
                 try
                 {
                     string dataDir = AppInfo.GetDataDir(baseDir);
@@ -1381,6 +1472,10 @@ namespace GToolboxLauncher
                 {
                     MessageBox.Show("Startup error: " + ex.Message, "G-Toolbox", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
+            }
+            finally
+            {
+                ReleaseSingleInstanceMutex();
             }
         }
 

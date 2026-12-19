@@ -32,9 +32,12 @@ def version() -> str:
     return re.search(r'__version__\s*=\s*"([^"]+)"', text).group(1)
 
 
-def build_launcher(out_dir: Path) -> Path:
+def build_launcher(out_dir: Path, ver: str) -> Path:
     subprocess.run(["dotnet", "build", str(ROOT / "launcher" / "G-Toolbox.Launcher.csproj"),
                     "-c", "Release", "-p:ContinuousIntegrationBuild=true",
+                    f"-p:Version={ver}",
+                    f"-p:AssemblyVersion={ver}.0",
+                    f"-p:FileVersion={ver}.0",
                     "-o", str(out_dir), "--nologo"], check=True)
     return out_dir / "G-Toolbox.exe"
 
@@ -55,7 +58,7 @@ def main() -> int:
     out = ROOT / "dist" / f"G-Toolbox-v{ver}-Windows.zip"
     out.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
-        exe = args.exe or build_launcher(Path(tmp))
+        exe = args.exe or build_launcher(Path(tmp), ver)
         entries = {"G-Toolbox.exe": exe}
         for f in FILES:
             entries[f] = ROOT / f

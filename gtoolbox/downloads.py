@@ -107,7 +107,7 @@ def _build_ytdlp_opts(
     """Builds hardened yt-dlp options preventing HTTP 403 Forbidden and playlist/filesize abuse."""
     opts = {
         "noplaylist": True,
-        "max_downloads": 1,
+        "playlist_items": "1",
         "max_filesize": MAX_DOWNLOAD_BYTES,
         "socket_timeout": 30,
         "retries": 10,

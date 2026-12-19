@@ -30,6 +30,7 @@ os.environ.setdefault("TORCH_HOME", str(Path.home() / ".cache" / "torch"))
 _RUNTIME_LOCK = threading.Lock()
 _INSTALL_LOCK = threading.Lock()
 _MODEL_LOCK = threading.Lock()
+_VERIFY_CACHE_LOCK = threading.Lock()
 
 _REGISTERED_DLL_DIRS: set[str] = set()
 _DLL_DIR_HANDLES: list = []
@@ -114,7 +115,7 @@ def verify_model_file(path: Path) -> bool:
         return False
 
     key = (str(resolved), st.st_ino, st.st_size, st.st_mtime_ns)
-    with _MODEL_LOCK:
+    with _VERIFY_CACHE_LOCK:
         if key in _VERIFIED_MODEL_FILES:
             return True
 
@@ -124,7 +125,7 @@ def verify_model_file(path: Path) -> bool:
         return False
 
     if actual == expected:
-        with _MODEL_LOCK:
+        with _VERIFY_CACHE_LOCK:
             _VERIFIED_MODEL_FILES.add(key)
         return True
 
@@ -413,12 +414,17 @@ def get_rembg_session():
     with _MODEL_LOCK:
         if _REMBG_SESSION is not None:
             return _REMBG_SESSION
-        ensure_ai_runtime()
-        if not REMBG_AVAILABLE or rembg_remove is None:
-            raise RuntimeError("rembg library is not installed yet. Please complete AI setup.")
-        u2_path = find_verified_model("u2net.onnx")
-        if u2_path is None:
-            raise RuntimeError("U2-Net model is missing or failed verification. Please run AI setup.")
+
+    ensure_ai_runtime()
+    if not REMBG_AVAILABLE or rembg_remove is None:
+        raise RuntimeError("rembg library is not installed yet. Please complete AI setup.")
+    u2_path = find_verified_model("u2net.onnx")
+    if u2_path is None:
+        raise RuntimeError("U2-Net model is missing or failed verification. Please run AI setup.")
+
+    with _MODEL_LOCK:
+        if _REMBG_SESSION is not None:
+            return _REMBG_SESSION
         os.environ["U2NET_HOME"] = str(u2_path.parent)
         from rembg import new_session
         _REMBG_SESSION = new_session("u2net")
@@ -431,12 +437,17 @@ def get_lama_model():
     with _MODEL_LOCK:
         if _LAMA_INSTANCE is not None:
             return _LAMA_INSTANCE
-        ensure_ai_runtime()
-        if not LAMA_AVAILABLE or SimpleLama is None:
-            raise RuntimeError("simple-lama-inpainting library is not installed yet. Please complete AI setup.")
-        lama_path = find_verified_model("big-lama.pt")
-        if lama_path is None:
-            raise RuntimeError("LaMa model is missing or failed verification. Please run AI setup.")
+
+    ensure_ai_runtime()
+    if not LAMA_AVAILABLE or SimpleLama is None:
+        raise RuntimeError("simple-lama-inpainting library is not installed yet. Please complete AI setup.")
+    lama_path = find_verified_model("big-lama.pt")
+    if lama_path is None:
+        raise RuntimeError("LaMa model is missing or failed verification. Please run AI setup.")
+
+    with _MODEL_LOCK:
+        if _LAMA_INSTANCE is not None:
+            return _LAMA_INSTANCE
         # SimpleLama would otherwise download an unverified checkpoint itself.
         os.environ["LAMA_MODEL"] = str(lama_path)
         _LAMA_INSTANCE = SimpleLama()
@@ -461,10 +472,6 @@ def _gpu_supports_fp16() -> bool:
 
 def get_upscaler(model_type: str = "general", force_fp32: bool = False):
     """Returns cached RealESRGANer instance; caches FP32 fallback under m_key to avoid repeated retries."""
-    ensure_ai_runtime()
-    if RealESRGANer is None:
-        raise RuntimeError("realesrgan or PyTorch is not installed yet. Please complete AI setup.")
-
     m_key = "anime" if "anime" in str(model_type).lower() else "general"
     cache_key = f"{m_key}_fp32" if force_fp32 else m_key
 
@@ -472,14 +479,22 @@ def get_upscaler(model_type: str = "general", force_fp32: bool = False):
         if cache_key in _UPSCALER_INSTANCES:
             return _UPSCALER_INSTANCES[cache_key]
 
-        if m_key == "anime":
-            model_name = "RealESRGAN_x4plus_anime_6B.pth"
-            num_block = 6
-        else:
-            model_name = "RealESRGAN_x4plus.pth"
-            num_block = 23
+    ensure_ai_runtime()
+    if RealESRGANer is None:
+        raise RuntimeError("realesrgan or PyTorch is not installed yet. Please complete AI setup.")
 
-        model_path = ensure_model(model_name)
+    if m_key == "anime":
+        model_name = "RealESRGAN_x4plus_anime_6B.pth"
+        num_block = 6
+    else:
+        model_name = "RealESRGAN_x4plus.pth"
+        num_block = 23
+
+    model_path = ensure_model(model_name)
+
+    with _MODEL_LOCK:
+        if cache_key in _UPSCALER_INSTANCES:
+            return _UPSCALER_INSTANCES[cache_key]
 
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         model = RRDBNet(num_in_ch=3, num_out_ch=3, num_feat=64, num_block=num_block, num_grow_ch=32, scale=4)
@@ -776,6 +791,8 @@ def _download_ai_models_worker():
         # 1. Check and install python AI libraries if missing
         ensure_ai_runtime(force=True)
         pkg_specs = _read_ai_package_specs()
+        numpy_spec = pkg_specs.get("numpy", "numpy>=1.24,<2")
+        opencv_spec = pkg_specs.get("opencv-python", "opencv-python>=4.8,<4.12")
 
         if torch is None or RealESRGANer is None:
             torch_spec = pkg_specs.get("torch", "torch")
@@ -788,7 +805,11 @@ def _download_ai_models_worker():
                 5,
             )
             _run_pip_step(["install", basicsr_spec, "--no-deps"], "Configuring BasicSR architecture...", 15)
-            _run_pip_step(["install", realesrgan_spec], "Installing RealESRGAN...", 20)
+            _run_pip_step(
+                ["install", numpy_spec, opencv_spec, realesrgan_spec],
+                "Installing RealESRGAN...",
+                20,
+            )
 
         extra_pkgs = []
         if not REMBG_AVAILABLE or rembg_remove is None:
@@ -802,7 +823,7 @@ def _download_ai_models_worker():
 
         if extra_pkgs:
             _run_pip_step(
-                ["install", *extra_pkgs],
+                ["install", numpy_spec, opencv_spec, *extra_pkgs],
                 "Installing AI libraries (Rembg, LaMa, Whisper, Demucs)...",
                 24,
             )
@@ -886,6 +907,7 @@ def delete_ai_model_files() -> tuple:
                     deleted_files.append(p.name)
                 except Exception as e:
                     logger.error(f"Failed to delete {p}: {e}")
+    with _VERIFY_CACHE_LOCK:
         _VERIFIED_MODEL_FILES.clear()
 
     freed_mb = round(freed_bytes / (1024 * 1024), 1)

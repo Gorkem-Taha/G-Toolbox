@@ -110,7 +110,7 @@ jobs:
           import -window root gui-test.png || true
           cat gui-test.log
           kill -0 "$APID" 2>/dev/null || { echo "::error::The AppImage exited instead of showing a window"; exit 1; }
-          if grep -Fq "The server stopped" gui-test.log || grep -Fq "Warning: Backend initialization" gui-test.log; then
+          if grep -Fq "The server stopped" gui-test.log || grep -Fq "Error: Backend failed to initialize" gui-test.log; then
             echo "::error::Backend failed HTTP 200 readiness check or stopped during GUI test"
             exit 1
           fi

@@ -112,7 +112,7 @@ if [ -n "$NEWEST_GLIBC" ]; then
 fi
 
 echo "[4/6] Application files"
-cp "$ROOT_DIR/main.py" "$ROOT_DIR/desktop_app.py" "$ROOT_DIR/LICENSE" "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$APP_DIR/app/"
+cp "$ROOT_DIR/main.py" "$ROOT_DIR/desktop_app.py" "$ROOT_DIR/requirements-ai.txt" "$ROOT_DIR/LICENSE" "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$APP_DIR/app/"
 cp -r "$ROOT_DIR/gtoolbox" "$ROOT_DIR/templates" "$ROOT_DIR/static" "$APP_DIR/app/"
 find "$APP_DIR/app" -name "__pycache__" -type d -prune -exec rm -rf {} +
 rm -f "$APP_DIR/app/static/css/tailwind.input.css"

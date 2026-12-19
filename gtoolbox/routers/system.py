@@ -30,6 +30,11 @@ from ..security import _is_loopback, get_lan_ip, rotate_access_token
 
 router = APIRouter()
 
+# Optional hooks registered by desktop_app.py so restart_as_admin can release
+# (and re-acquire on UAC cancel/failure) the desktop single-instance lock.
+RELEASE_INSTANCE_LOCK_HOOK = None
+ACQUIRE_INSTANCE_LOCK_HOOK = None
+
 
 @router.get("/api/network-info")
 async def get_network_info(request: Request):
@@ -150,14 +155,31 @@ async def restart_as_admin():
     """Relaunches G-Toolbox as Administrator with UAC confirmation and closes the current instance."""
     if sys.platform != "win32":
         return JSONResponse(content={"success": False, "message": "Only supported on Windows."})
+    released_lock = False
     try:
         import ctypes
 
         base_exe = BASE_DIR / "G-Toolbox.exe"
         target = str(base_exe) if base_exe.exists() else sys.executable
         args = "" if base_exe.exists() else f'"{BASE_DIR / "desktop_app.py"}"'
-        ret = ctypes.windll.shell32.ShellExecuteW(None, "runas", target, args, str(BASE_DIR), 1)
+
+        release_hook = RELEASE_INSTANCE_LOCK_HOOK
+        if callable(release_hook):
+            await asyncio.to_thread(release_hook)
+            released_lock = True
+
+        ret = await asyncio.to_thread(
+            ctypes.windll.shell32.ShellExecuteW,
+            None,
+            "runas",
+            target,
+            args,
+            str(BASE_DIR),
+            1,
+        )
         if int(ret) <= 32:
+            if released_lock and callable(ACQUIRE_INSTANCE_LOCK_HOOK):
+                await asyncio.to_thread(ACQUIRE_INSTANCE_LOCK_HOOK)
             return JSONResponse(
                 status_code=400,
                 content={"success": False, "message": "Administrator restart was canceled or failed."},
@@ -166,6 +188,11 @@ async def restart_as_admin():
         asyncio.get_running_loop().call_later(1.0, lambda: os._exit(0))
         return JSONResponse(content={"success": True, "message": "Restarting as Administrator..."})
     except Exception as e:
+        if released_lock and callable(ACQUIRE_INSTANCE_LOCK_HOOK):
+            try:
+                await asyncio.to_thread(ACQUIRE_INSTANCE_LOCK_HOOK)
+            except Exception:
+                pass
         logger.error(f"Restart as admin failed: {e}")
         return JSONResponse(status_code=500, content={"success": False, "message": str(e)})
 

@@ -181,8 +181,12 @@ async def start_download(req: VideoDownloadRequest):
 
     def _do_download():
         try:
+            info = None
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(safe_url, download=True)
+                try:
+                    info = ydl.extract_info(safe_url, download=True)
+                except yt_dlp.utils.MaxDownloadsReached:
+                    logger.debug(f"Download task {task_id} hit MaxDownloadsReached after completing file.")
                 out_file = _find_downloaded_file(uid, ydl, info)
 
             if not out_file:
@@ -349,9 +353,10 @@ async def update_ytdlp():
             }
         except Exception as e:
             return {"success": False, "message": f"Update failed: {str(e)}"}
-        finally:
-            _YTDLP_UPDATE_LOCK.release()
 
-    res = await asyncio.to_thread(_run_update)
+    try:
+        res = await asyncio.to_thread(_run_update)
+    finally:
+        _YTDLP_UPDATE_LOCK.release()
     code = 200 if res.get("success") else 500
     return JSONResponse(status_code=code, content=res)

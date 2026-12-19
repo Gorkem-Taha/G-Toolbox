@@ -2,7 +2,11 @@
 import hashlib
 import io
 import os
+import sys
+import threading
 import time
+import types
+from pathlib import Path
 
 from PIL import Image
 
@@ -267,8 +271,174 @@ def test_verify_model_file_rehashes_when_mtime_changes_with_same_size(monkeypatc
 
         assert gt_ai.verify_model_file(model_path) is False
     finally:
-        with gt_ai._MODEL_LOCK:
+        with gt_ai._VERIFY_CACHE_LOCK:
             gt_ai._VERIFIED_MODEL_FILES.clear()
+
+
+def test_ai_model_getters_do_not_deadlock_during_verify_model_file(monkeypatch, tmp_path):
+    """Regression test: model getters must not self-deadlock on _MODEL_LOCK when verify_model_file runs."""
+    u2_file = tmp_path / "u2net.onnx"
+    lama_file = tmp_path / "big-lama.pt"
+    esrgan_file = tmp_path / "RealESRGAN_x4plus.pth"
+    for f, payload in (
+        (u2_file, b"fake-u2net-weights"),
+        (lama_file, b"fake-lama-weights"),
+        (esrgan_file, b"fake-esrgan-weights"),
+    ):
+        f.write_bytes(payload)
+        monkeypatch.setitem(gt_ai.MODEL_SHA256, f.name, hashlib.sha256(payload).hexdigest())
+        monkeypatch.setitem(gt_ai.MODEL_REGISTRY, f.name, (f"https://example.invalid/{f.name}", f, []))
+
+    monkeypatch.setattr(gt_ai, "_AI_RUNTIME_CHECKED", True)
+    monkeypatch.setattr(gt_ai, "REMBG_AVAILABLE", True)
+    monkeypatch.setattr(gt_ai, "rembg_remove", object())
+    monkeypatch.setattr(gt_ai, "_REMBG_SESSION", None)
+    monkeypatch.setitem(sys.modules, "rembg", types.SimpleNamespace(new_session=lambda name: ("rembg-session", name)))
+
+    monkeypatch.setattr(gt_ai, "LAMA_AVAILABLE", True)
+    monkeypatch.setattr(gt_ai, "_LAMA_INSTANCE", None)
+    monkeypatch.setattr(gt_ai, "SimpleLama", lambda: ("lama-instance", os.environ.get("LAMA_MODEL")))
+
+    fake_torch = types.SimpleNamespace(
+        device=lambda d: d,
+        cuda=types.SimpleNamespace(is_available=lambda: False),
+    )
+    monkeypatch.setattr(gt_ai, "torch", fake_torch)
+    monkeypatch.setattr(gt_ai, "RRDBNet", lambda **kw: ("rrdb", kw))
+    monkeypatch.setattr(gt_ai, "RealESRGANer", lambda **kw: ("esrgan", kw))
+    monkeypatch.setattr(gt_ai, "_UPSCALER_INSTANCES", {})
+
+    monkeypatch.delenv("U2NET_HOME", raising=False)
+    monkeypatch.delenv("LAMA_MODEL", raising=False)
+
+    with gt_ai._VERIFY_CACHE_LOCK:
+        gt_ai._VERIFIED_MODEL_FILES.clear()
+
+    def _run_with_watchdog(fn, timeout=5.0):
+        result = {}
+        err = {}
+
+        def _target():
+            try:
+                result["value"] = fn()
+            except BaseException as exc:
+                err["exc"] = exc
+
+        t = threading.Thread(target=_target, daemon=True)
+        t.start()
+        t.join(timeout=timeout)
+        assert not t.is_alive(), f"{fn.__name__} deadlocked (exceeded {timeout}s timeout)"
+        if "exc" in err:
+            raise err["exc"]
+        return result["value"]
+
+    try:
+        rembg_sess = _run_with_watchdog(gt_ai.get_rembg_session)
+        assert rembg_sess == ("rembg-session", "u2net")
+        assert _run_with_watchdog(gt_ai.get_rembg_session) is rembg_sess
+
+        lama_inst = _run_with_watchdog(gt_ai.get_lama_model)
+        assert lama_inst == ("lama-instance", str(lama_file))
+        assert _run_with_watchdog(gt_ai.get_lama_model) is lama_inst
+
+        upscaler = _run_with_watchdog(gt_ai.get_upscaler)
+        assert upscaler[0] == "esrgan"
+        assert upscaler[1]["model_path"] == str(esrgan_file)
+        assert _run_with_watchdog(gt_ai.get_upscaler) is upscaler
+    finally:
+        with gt_ai._VERIFY_CACHE_LOCK:
+            gt_ai._VERIFIED_MODEL_FILES.clear()
+
+
+def test_ytdlp_opts_uses_playlist_items_and_download_succeeds(local_client, monkeypatch, tmp_path):
+    """Regression test: _build_ytdlp_opts must use playlist_items='1' (not max_downloads=1) and preserve completed files."""
+    opts = gt_downloads._build_ytdlp_opts(
+        task_id="test_tid",
+        out_template=str(tmp_path / "abc.%(ext)s"),
+        format_spec="best",
+    )
+    assert opts["noplaylist"] is True
+    assert opts["playlist_items"] == "1"
+    assert "max_downloads" not in opts
+    assert opts["max_filesize"] == gt_downloads.MAX_DOWNLOAD_BYTES
+
+    monkeypatch.setattr(gt_routers_video, "validate_public_http_url", lambda u: u)
+    monkeypatch.setattr(gt_routers_video, "DOWNLOAD_DIR", tmp_path)
+
+    def _poll_until_done(task_id: str, timeout: float = 5.0) -> dict:
+        deadline = time.monotonic() + timeout
+        last = {}
+        while time.monotonic() < deadline:
+            r = local_client.get(f"/download-status/{task_id}")
+            assert r.status_code == 200
+            last = r.json()
+            if last.get("status") in ("done", "error"):
+                return last
+            time.sleep(0.05)
+        return last
+
+    seen_opts = []
+
+    class FakeSuccessYDL:
+        def __init__(self, ydl_opts):
+            self.opts = ydl_opts
+            seen_opts.append(dict(ydl_opts))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def prepare_filename(self, info):
+            return self.opts["outtmpl"].replace("%(ext)s", info.get("ext", "mp4"))
+
+        def extract_info(self, url, download=False):
+            out = Path(self.opts["outtmpl"].replace("%(ext)s", "mp4"))
+            out.write_bytes(b"mp4-success-bytes")
+            return {"ext": "mp4", "requested_downloads": [{"filepath": str(out)}]}
+
+    monkeypatch.setattr(gt_routers_video.yt_dlp, "YoutubeDL", FakeSuccessYDL)
+    r1 = local_client.post(
+        "/start-download",
+        json={"url": "https://example.com/watch?v=ok", "format_id": "720", "title": "My Video"},
+    )
+    assert r1.status_code == 200
+    tid1 = r1.json()["task_id"]
+    try:
+        st1 = _poll_until_done(tid1)
+        assert st1["status"] == "done", st1
+        assert seen_opts and seen_opts[-1]["playlist_items"] == "1"
+        assert "max_downloads" not in seen_opts[-1]
+        dl1 = local_client.get(f"/download-file/{tid1}")
+        assert dl1.status_code == 200
+        assert dl1.content == b"mp4-success-bytes"
+    finally:
+        with gt_downloads._TASKS_LOCK:
+            gt_downloads._download_tasks.pop(tid1, None)
+
+    class FakeMaxDownloadsYDL(FakeSuccessYDL):
+        def extract_info(self, url, download=False):
+            out = Path(self.opts["outtmpl"].replace("%(ext)s", "mp4"))
+            out.write_bytes(b"mp4-maxdl-bytes")
+            raise gt_routers_video.yt_dlp.utils.MaxDownloadsReached()
+
+    monkeypatch.setattr(gt_routers_video.yt_dlp, "YoutubeDL", FakeMaxDownloadsYDL)
+    r2 = local_client.post(
+        "/start-download",
+        json={"url": "https://example.com/watch?v=maxdl", "format_id": "720", "title": "Defense In Depth"},
+    )
+    assert r2.status_code == 200
+    tid2 = r2.json()["task_id"]
+    try:
+        st2 = _poll_until_done(tid2)
+        assert st2["status"] == "done", st2
+        dl2 = local_client.get(f"/download-file/{tid2}")
+        assert dl2.status_code == 200
+        assert dl2.content == b"mp4-maxdl-bytes"
+    finally:
+        with gt_downloads._TASKS_LOCK:
+            gt_downloads._download_tasks.pop(tid2, None)
 
 
 # ── updates.py caching ───────────────────────────────────────────

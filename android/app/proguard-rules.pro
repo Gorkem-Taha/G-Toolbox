@@ -1,5 +1,5 @@
 # Keep WebView JavaScript bridge class and all @JavascriptInterface methods
--keepattributes JavascriptInterface,Annotation
+-keepattributes *Annotation*
 -keepclassmembers class com.gtoolbox.app.MainActivity$AndroidBridge {
     @android.webkit.JavascriptInterface <methods>;
 }

@@ -9,9 +9,7 @@
     <AssemblyName>G-Toolbox</AssemblyName>
     <RootNamespace>GToolboxLauncher</RootNamespace>
     <LangVersion>7.3</LangVersion>
-    <Version>4.5.2</Version>
-    <AssemblyVersion>4.5.2.0</AssemblyVersion>
-    <FileVersion>4.5.2.0</FileVersion>
+    <!-- Version, AssemblyVersion, and FileVersion are injected by scripts/build_windows_bundle.py from gtoolbox/__init__.py -->
     <ApplicationIcon>../static/favicon.ico</ApplicationIcon>
     <Deterministic>true</Deterministic>
     <Product>G-Toolbox</Product>

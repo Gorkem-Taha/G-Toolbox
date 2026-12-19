@@ -100,6 +100,7 @@ import uvicorn
 from gtoolbox import dialogs
 from gtoolbox.app import app
 from gtoolbox.config import lan_access_enabled
+from gtoolbox.routers import system as system_router
 
 # pywebview needs a GUI toolkit binding (WebView2 on Windows, GTK/Qt on Linux).
 # Without one (e.g. the AppImage's bundled Python) fall back to the browser.
@@ -112,6 +113,8 @@ except Exception as _webview_err:  # ImportError or a missing native backend
 _LOADED_ICONS: list = []
 _ACTIVE_STOP_CALLBACK = None
 _ACTIVE_STOP_LOCK = threading.Lock()
+_INSTANCE_LOCK_FP = None
+_INSTANCE_LOCK_GUARD = threading.Lock()
 
 
 def _destroy_loaded_icons() -> None:
@@ -345,42 +348,46 @@ def cleanup_ready_flag():
         pass
 
 
-def _acquire_instance_lock():
-    """Acquires a non-blocking single-instance lock file in LOG_DIR.
+def _acquire_instance_lock(retries: int = 6, delay: float = 0.4):
+    """Acquires a non-blocking single-instance lock file in LOG_DIR with brief retry for restart handoff.
 
     Returns the open file handle on success, or None if another instance holds the lock.
     """
     lock_path = LOG_DIR / ".gtoolbox.lock"
-    try:
-        fp = open(lock_path, "a+", encoding="utf-8")
-    except OSError:
-        logger.warning("Could not open instance lock file at %s", lock_path)
-        return None
-    try:
-        if sys.platform == "win32":
-            import msvcrt
-
-            fp.seek(0)
-            if not fp.read(1):
-                fp.write("0")
-                fp.flush()
-            fp.seek(0)
-            msvcrt.locking(fp.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fp.seek(0)
-        fp.truncate()
-        fp.write(f"{os.getpid()}\n")
-        fp.flush()
-        return fp
-    except OSError:
+    attempts = max(1, int(retries))
+    for attempt in range(attempts):
         try:
-            fp.close()
-        except Exception:
-            pass
-        return None
+            fp = open(lock_path, "a+", encoding="utf-8")
+        except OSError:
+            logger.warning("Could not open instance lock file at %s", lock_path)
+            return None
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                fp.seek(0)
+                if not fp.read(1):
+                    fp.write("0")
+                    fp.flush()
+                fp.seek(0)
+                msvcrt.locking(fp.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fp.seek(0)
+            fp.truncate()
+            fp.write(f"{os.getpid()}\n")
+            fp.flush()
+            return fp
+        except OSError:
+            try:
+                fp.close()
+            except Exception:
+                pass
+            if attempt + 1 < attempts and delay > 0:
+                time.sleep(delay)
+    return None
 
 
 def _release_instance_lock(fp) -> None:
@@ -403,6 +410,28 @@ def _release_instance_lock(fp) -> None:
         fp.close()
     except Exception:
         pass
+
+
+def acquire_instance_lock(retries: int = 6, delay: float = 0.4) -> bool:
+    """Acquires and tracks the process-wide single-instance lock."""
+    global _INSTANCE_LOCK_FP
+    with _INSTANCE_LOCK_GUARD:
+        if _INSTANCE_LOCK_FP is not None:
+            return True
+        fp = _acquire_instance_lock(retries=retries, delay=delay)
+        if fp is None:
+            return False
+        _INSTANCE_LOCK_FP = fp
+        return True
+
+
+def release_instance_lock() -> None:
+    """Releases the process-wide single-instance lock if currently held."""
+    global _INSTANCE_LOCK_FP
+    with _INSTANCE_LOCK_GUARD:
+        fp = _INSTANCE_LOCK_FP
+        _INSTANCE_LOCK_FP = None
+    _release_instance_lock(fp)
 
 
 def install_save_dialog_hook(window):
@@ -792,10 +821,8 @@ def _install_signal_handlers(server_thread: ServerThread) -> None:
         return
 
     def _handle_signal(signum, _frame):
-        logger.info("Received signal %s, shutting down...", signum)
         server_thread.stop()
-        with _ACTIVE_STOP_LOCK:
-            cb = _ACTIVE_STOP_CALLBACK
+        cb = _ACTIVE_STOP_CALLBACK
         if cb is not None:
             try:
                 cb()
@@ -812,12 +839,14 @@ def _install_signal_handlers(server_thread: ServerThread) -> None:
 
 def main():
     open_browser = "--no-browser" not in sys.argv
-    lock_fp = _acquire_instance_lock()
-    if lock_fp is None:
+    if not acquire_instance_lock():
         msg = "Another G-Toolbox instance is already running."
         logger.warning(msg)
         print(f"[*] {msg}")
         return
+
+    system_router.RELEASE_INSTANCE_LOCK_HOOK = release_instance_lock
+    system_router.ACQUIRE_INSTANCE_LOCK_HOOK = lambda: acquire_instance_lock(retries=1, delay=0.0)
 
     server_thread = None
     try:
@@ -841,7 +870,9 @@ def main():
         if server_thread is not None:
             server_thread.stop()
             server_thread.join(timeout=5.0)
-        _release_instance_lock(lock_fp)
+        system_router.RELEASE_INSTANCE_LOCK_HOOK = None
+        system_router.ACQUIRE_INSTANCE_LOCK_HOOK = None
+        release_instance_lock()
 
 
 if __name__ == "__main__":

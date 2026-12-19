@@ -320,6 +320,7 @@ def apply_latest_update(work: Path, progress=lambda pct, msg: None) -> dict:
     backups: list[tuple[Path, Path]] = []
     created_new: list[Path] = []
     copied = 0
+    tmp_target: Optional[Path] = None
     try:
         for src, target in staged:
             if target.exists():
@@ -335,9 +336,15 @@ def apply_latest_update(work: Path, progress=lambda pct, msg: None) -> dict:
             tmp_target = target.parent / f".{target.name}.gt_upd_tmp"
             shutil.copy2(src, tmp_target)
             os.replace(tmp_target, target)
+            tmp_target = None
             copied += 1
     except Exception as copy_err:
         logger.error(f"Update copy failed mid-way ({copy_err}); attempting rollback...")
+        if tmp_target is not None:
+            try:
+                tmp_target.unlink(missing_ok=True)
+            except OSError:
+                pass
         for bkp, orig_target in reversed(backups):
             try:
                 shutil.copy2(bkp, orig_target)
