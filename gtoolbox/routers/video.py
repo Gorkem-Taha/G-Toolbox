@@ -1,12 +1,12 @@
 """Video downloader endpoints."""
 
 import asyncio
-import glob
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -19,11 +19,19 @@ from pydantic import BaseModel
 
 from ..config import DOWNLOAD_DIR, PIP_TARGET, logger
 from ..dialogs import _open_native_save_dialog
-from ..downloads import _build_ytdlp_opts, _download_tasks
-from ..files import cleanup_files_and_memory
+from ..downloads import (
+    _build_ytdlp_opts,
+    create_download_task,
+    get_download_task,
+    update_download_task,
+)
+from ..files import _safe_filename, cleanup_files
 from ..media import FFMPEG_DIR, _guess_media_type
+from ..net import validate_public_http_url
 
 router = APIRouter()
+_YTDLP_UPDATE_LOCK = threading.Lock()
+
 
 class VideoURLRequest(BaseModel):
     url: str
@@ -35,16 +43,50 @@ class VideoDownloadRequest(BaseModel):
     title: str = "video"
 
 
+def _find_downloaded_file(uid: str, ydl, info) -> Optional[Path]:
+    """Locates the finalized downloaded media file, ignoring .part/.ytdl temp artifacts."""
+    candidates: list[Path] = []
+    if isinstance(info, dict):
+        for req in info.get("requested_downloads") or []:
+            fp = req.get("filepath")
+            if fp:
+                p = Path(fp)
+                if p.is_file():
+                    candidates.append(p)
+        try:
+            prepared = Path(ydl.prepare_filename(info))
+            if prepared.is_file():
+                candidates.append(prepared)
+        except Exception:
+            pass
+
+    for p in sorted(DOWNLOAD_DIR.glob(f"{uid}.*")):
+        if not p.is_file():
+            continue
+        lower_name = p.name.lower()
+        if lower_name.endswith((".part", ".ytdl", ".temp")):
+            continue
+        if p not in candidates:
+            candidates.append(p)
+
+    return candidates[0] if candidates else None
+
+
 @router.post("/fetch-video-info")
 async def fetch_video_info(req: VideoURLRequest):
-    """Fetches metadata and available resolutions for the provided video URL with 403 anti-block."""
+    """Fetches metadata and available resolutions for a validated public video URL."""
+    try:
+        safe_url = await asyncio.to_thread(validate_public_http_url, req.url)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"success": False, "message": str(exc)})
+
     try:
         ydl_opts = _build_ytdlp_opts()
         ydl_opts["skip_download"] = True
 
         def _extract():
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(req.url, download=False)
+                info = ydl.extract_info(safe_url, download=False)
                 return ydl.sanitize_info(info)
 
         info = await asyncio.to_thread(_extract)
@@ -80,12 +122,50 @@ async def fetch_video_info(req: VideoURLRequest):
 
 @router.post("/start-download")
 async def start_download(req: VideoDownloadRequest):
-    """Initializes background download task with 403 protection and returns a tracking ID immediately."""
+    """Initializes background download task for a validated public URL and returns a tracking ID."""
+    try:
+        safe_url = await asyncio.to_thread(validate_public_http_url, req.url)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"success": False, "message": str(exc)})
+
+    fmt = str(req.format_id or "").strip()
+    if fmt == "mp3":
+        if not FFMPEG_DIR:
+            return JSONResponse(
+                status_code=503,
+                content={"success": False, "message": "ffmpeg bulunamadı, MP3 dönüştürme yapılamıyor."},
+            )
+        is_mp3 = True
+        format_spec = None
+    elif fmt.isascii() and fmt.isdigit():
+        height = int(fmt)
+        if not (144 <= height <= 4320):
+            return JSONResponse(
+                status_code=400,
+                content={"success": False, "message": "Resolution must be between 144 and 4320."},
+            )
+        is_mp3 = False
+        format_spec = (
+            f"best[height={height}][vcodec!=none][acodec!=none]/"
+            f"bestvideo[height={height}]+bestaudio/"
+            f"best[height<={height}][vcodec!=none][acodec!=none]/"
+            f"bestvideo[height<={height}]+bestaudio/best"
+        )
+    else:
+        is_mp3 = False
+        format_spec = "best[vcodec!=none][acodec!=none]/bestvideo+bestaudio/best"
+
     task_id = uuid.uuid4().hex[:12]
     uid = task_id[:8]
     out_template = str(DOWNLOAD_DIR / f"{uid}.%(ext)s")
+    ydl_opts = _build_ytdlp_opts(
+        task_id=task_id,
+        out_template=out_template,
+        format_spec=format_spec,
+        is_mp3=is_mp3,
+    )
 
-    _download_tasks[task_id] = {
+    create_download_task(task_id, {
         "created": time.time(),
         "status": "downloading",
         "progress": 0,
@@ -93,63 +173,43 @@ async def start_download(req: VideoDownloadRequest):
         "filename": None,
         "filepath": None,
         "error": None,
-    }
+    })
 
-    if req.format_id == "mp3":
-        if not FFMPEG_DIR:
-            _download_tasks[task_id]["status"] = "error"
-            _download_tasks[task_id]["error"] = "MP3 dönüşümü için ffmpeg bulunamadı."
-            return JSONResponse(content={"success": False, "message": "ffmpeg bulunamadı, MP3 dönüştürme yapılamıyor."})
-        ydl_opts = _build_ytdlp_opts(task_id=task_id, out_template=out_template, is_mp3=True)
-    elif req.format_id.isdigit():
-        height = req.format_id
-        format_spec = (
-            f"best[height={height}][vcodec!=none][acodec!=none]/"
-            f"bestvideo[height={height}]+bestaudio/"
-            f"best[height<={height}][vcodec!=none][acodec!=none]/"
-            f"bestvideo[height<={height}]+bestaudio/best"
-        )
-        ydl_opts = _build_ytdlp_opts(task_id=task_id, out_template=out_template, format_spec=format_spec)
-    else:
-        format_spec = "best[vcodec!=none][acodec!=none]/bestvideo+bestaudio/best"
-        ydl_opts = _build_ytdlp_opts(task_id=task_id, out_template=out_template, format_spec=format_spec)
-
-    # Güvenli dosya adı oluştur
-    safe_title = re.sub(r'[^\w\s-]', '', req.title).strip()
-    safe_title = re.sub(r'[-\s]+', '_', safe_title)
-    if not safe_title:
-        safe_title = "video"
+    safe_title = re.sub(r"[^\w\s-]", "", req.title or "").strip()
+    safe_title = re.sub(r"[-\s]+", "_", safe_title)[:100].strip("_")
+    safe_title = Path(_safe_filename(safe_title or "video")).stem[:100] or "video"
 
     def _do_download():
-        task = _download_tasks[task_id]
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([req.url])
+                info = ydl.extract_info(safe_url, download=True)
+                out_file = _find_downloaded_file(uid, ydl, info)
 
-            # İndirilen dosyayı bul
-            pattern = str(DOWNLOAD_DIR / f"{uid}.*")
-            files = glob.glob(pattern)
-            if not files:
-                task["status"] = "error"
-                task["error"] = "İndirilen dosya diskte bulunamadı."
+            if not out_file:
+                update_download_task(
+                    task_id,
+                    status="error",
+                    error="İndirilen dosya diskte bulunamadı.",
+                )
                 return
 
-            out_file = Path(files[0])
-            ext = out_file.suffix.lstrip(".")
-            final_filename = f"{safe_title}.{ext}"
+            ext = out_file.suffix.lstrip(".").lower() or ("mp3" if is_mp3 else "mp4")
+            final_filename = _safe_filename(f"{safe_title}.{ext}")
 
-            task["status"] = "done"
-            task["progress"] = 100
-            task["filename"] = final_filename
-            task["filepath"] = str(out_file)
+            update_download_task(
+                task_id,
+                status="done",
+                progress=100,
+                filename=final_filename,
+                filepath=str(out_file),
+            )
 
         except Exception as exc:
             logger.error(f"Download task {task_id} failed: {exc}")
-            task["status"] = "error"
-            task["error"] = str(exc)
-            cleanup_files_and_memory(*glob.glob(str(DOWNLOAD_DIR / f"{uid}.*")))
+            update_download_task(task_id, status="error", error=str(exc))
+            cleanup_files(*DOWNLOAD_DIR.glob(f"{uid}.*"))
 
-    asyncio.get_event_loop().run_in_executor(None, _do_download)
+    asyncio.get_running_loop().run_in_executor(None, _do_download)
 
     return JSONResponse(content={
         "success": True,
@@ -161,7 +221,7 @@ async def start_download(req: VideoDownloadRequest):
 @router.get("/download-status/{task_id}")
 async def download_status(task_id: str):
     """Polls the current download status using task ID."""
-    task = _download_tasks.get(task_id)
+    task = get_download_task(task_id)
     if not task:
         return JSONResponse(
             status_code=404,
@@ -193,8 +253,8 @@ class SaveTaskRequest(BaseModel):
 
 @router.post("/api/save-task-file")
 async def save_task_file(req: SaveTaskRequest):
-    """Saves an existing completed task file via native Windows Save As dialog."""
-    task = _download_tasks.get(req.task_id)
+    """Saves an existing completed task file via native Save As dialog."""
+    task = get_download_task(req.task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Görev bulunamadı veya süresi doldu.")
 
@@ -212,12 +272,12 @@ async def save_task_file(req: SaveTaskRequest):
         return JSONResponse(content={"success": False, "canceled": False, "native_unsupported": True})
 
     try:
-        shutil.copy2(filepath, chosen)
+        await asyncio.to_thread(shutil.copy2, filepath, chosen)
         return JSONResponse(content={
             "success": True,
             "canceled": False,
             "saved_path": str(chosen),
-            "filename": Path(chosen).name
+            "filename": Path(chosen).name,
         })
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Dosya kopyalanamadı: {str(e)}")
@@ -226,7 +286,7 @@ async def save_task_file(req: SaveTaskRequest):
 @router.get("/download-file/{task_id}")
 async def download_file(task_id: str):
     """Returns the fully processed file for direct client download."""
-    task = _download_tasks.get(task_id)
+    task = get_download_task(task_id)
     if not task:
         return JSONResponse(status_code=404, content={"success": False, "message": "Task not found."})
 
@@ -237,38 +297,60 @@ async def download_file(task_id: str):
     if not filepath or not os.path.exists(filepath):
         return JSONResponse(status_code=404, content={"success": False, "message": "File not found."})
 
-    ext = Path(filepath).suffix.lstrip(".")
+    ext = Path(filepath).suffix.lstrip(".").lower()
     media_type = _guess_media_type(ext)
 
-    response = FileResponse(
+    return FileResponse(
         path=filepath,
         filename=task["filename"],
         media_type=media_type,
+        headers={"Cache-Control": "no-store"},
     )
-    return response
 
 
 @router.post("/update-ytdlp")
 async def update_ytdlp():
-    """Updates yt-dlp to the latest version to prevent YouTube streaming download breakages."""
+    """Updates yt-dlp to the latest version with concurrency protection."""
+    if getattr(sys, "frozen", False):
+        return JSONResponse(
+            status_code=409,
+            content={"success": False, "message": "In-app yt-dlp update is not supported in frozen builds."},
+        )
+
+    if not _YTDLP_UPDATE_LOCK.acquire(blocking=False):
+        return JSONResponse(
+            status_code=409,
+            content={"success": False, "message": "A yt-dlp update is already in progress."},
+        )
+
     def _run_update():
         try:
-            cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"]
+            sub_kw = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+            cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--no-input", "yt-dlp"]
             if PIP_TARGET:
                 cmd += ["--target", PIP_TARGET]
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, **sub_kw)
             if proc.returncode != 0:
                 tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
                 return {"success": False, "message": "yt-dlp update failed: " + " | ".join(tail)}
             env = dict(os.environ)
             if PIP_TARGET:  # make the freshly installed copy visible to the version check
                 env["PYTHONPATH"] = PIP_TARGET + os.pathsep + env.get("PYTHONPATH", "")
-            v_proc = subprocess.run([sys.executable, "-m", "yt_dlp", "--version"],
-                                    capture_output=True, text=True, timeout=30, env=env)
+            v_proc = subprocess.run(
+                [sys.executable, "-m", "yt_dlp", "--version"],
+                capture_output=True, text=True, timeout=30, env=env, **sub_kw,
+            )
             ver = v_proc.stdout.strip() if v_proc.returncode == 0 else "latest"
-            return {"success": True, "version": ver, "message": f"yt-dlp engine successfully updated to {ver}."}
+            return {
+                "success": True,
+                "version": ver,
+                "restart_required": True,
+                "message": f"yt-dlp engine updated to {ver}. Restart G-Toolbox to load the new version.",
+            }
         except Exception as e:
             return {"success": False, "message": f"Update failed: {str(e)}"}
+        finally:
+            _YTDLP_UPDATE_LOCK.release()
 
     res = await asyncio.to_thread(_run_update)
     code = 200 if res.get("success") else 500

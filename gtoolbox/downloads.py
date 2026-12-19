@@ -1,51 +1,114 @@
 """yt-dlp video download tasks."""
 
+import threading
 import time
 from typing import Optional
 
-from .files import cleanup_files_and_memory
+from .config import MAX_DOWNLOAD_BYTES
+from .files import cleanup_files
 from .media import FFMPEG_DIR
 
 
 TEMP_MAX_AGE_HOURS = 6
+STUCK_DOWNLOAD_MAX_AGE_HOURS = 12
+MAX_DOWNLOAD_TASKS = 200
 
-
-def purge_finished_download_tasks(max_age_hours: int = TEMP_MAX_AGE_HOURS):
-    """Forgets old video-download tasks and deletes their files."""
-    cutoff = time.time() - max_age_hours * 3600
-    for tid, task in list(_download_tasks.items()):
-        if task.get("created", 0) < cutoff and task.get("status") != "downloading":
-            _download_tasks.pop(tid, None)
-            if task.get("filepath"):
-                cleanup_files_and_memory(task["filepath"])
-
-
+_TASKS_LOCK = threading.Lock()
 # In-memory download task tracker
 _download_tasks: dict[str, dict] = {}
 
 
-def _ytdlp_progress_hook(task_id: str):
-    """Callback function to report yt-dlp download progress."""
-    def hook(d):
+def create_download_task(task_id: str, data: dict) -> None:
+    """Registers a new download task under lock and caps total stored tasks."""
+    to_delete: list[str] = []
+    with _TASKS_LOCK:
+        _download_tasks[task_id] = data
+        if len(_download_tasks) > MAX_DOWNLOAD_TASKS:
+            # Evict oldest non-downloading entries first
+            candidates = sorted(
+                ((tid, t) for tid, t in _download_tasks.items() if t.get("status") != "downloading" and tid != task_id),
+                key=lambda item: item[1].get("created", 0),
+            )
+            excess = len(_download_tasks) - MAX_DOWNLOAD_TASKS
+            for tid, task in candidates[:excess]:
+                _download_tasks.pop(tid, None)
+                if task.get("filepath"):
+                    to_delete.append(task["filepath"])
+    if to_delete:
+        cleanup_files(*to_delete)
+
+
+def get_download_task(task_id: str) -> Optional[dict]:
+    """Returns a shallow snapshot of a task dict under lock, or None if missing."""
+    with _TASKS_LOCK:
         task = _download_tasks.get(task_id)
-        if not task:
-            return
-        if d.get("status") == "downloading":
-            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-            downloaded = d.get("downloaded_bytes", 0)
-            if total > 0:
-                task["progress"] = min(int((downloaded / total) * 95), 95)
-            speed = d.get("speed")
-            if speed:
-                task["speed"] = speed
-        elif d.get("status") == "finished":
-            task["progress"] = 97  # Download finished, merging/converting
+        return dict(task) if task is not None else None
+
+
+def update_download_task(task_id: str, **fields) -> None:
+    """Thread-safely updates fields on an existing download task."""
+    with _TASKS_LOCK:
+        task = _download_tasks.get(task_id)
+        if task is not None:
+            task.update(fields)
+
+
+def purge_finished_download_tasks(max_age_hours: int = TEMP_MAX_AGE_HOURS) -> None:
+    """Forgets old finished download tasks (and very stale stuck downloads) and deletes their files."""
+    now = time.time()
+    finished_cutoff = now - max_age_hours * 3600
+    stuck_cutoff = now - max(max_age_hours, STUCK_DOWNLOAD_MAX_AGE_HOURS) * 3600
+    to_delete: list[str] = []
+
+    with _TASKS_LOCK:
+        for tid, task in list(_download_tasks.items()):
+            created = task.get("created", 0)
+            status = task.get("status")
+            expired = (
+                (status != "downloading" and created < finished_cutoff)
+                or (status == "downloading" and created < stuck_cutoff)
+            )
+            if expired:
+                _download_tasks.pop(tid, None)
+                if task.get("filepath"):
+                    to_delete.append(task["filepath"])
+
+    if to_delete:
+        cleanup_files(*to_delete)
+
+
+def _ytdlp_progress_hook(task_id: str):
+    """Callback function to report yt-dlp download progress thread-safely."""
+    def hook(d):
+        status = d.get("status")
+        with _TASKS_LOCK:
+            task = _download_tasks.get(task_id)
+            if not task:
+                return
+            if status == "downloading":
+                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                downloaded = d.get("downloaded_bytes", 0)
+                if total > 0:
+                    task["progress"] = min(int((downloaded / total) * 95), 95)
+                speed = d.get("speed")
+                if speed:
+                    task["speed"] = speed
+            elif status == "finished":
+                task["progress"] = 97  # Download finished, merging/converting
     return hook
 
 
-def _build_ytdlp_opts(task_id: Optional[str] = None, out_template: Optional[str] = None, format_spec: Optional[str] = None, is_mp3: bool = False) -> dict:
-    """Builds hardened yt-dlp options preventing HTTP 403 Forbidden using multi-client routing."""
+def _build_ytdlp_opts(
+    task_id: Optional[str] = None,
+    out_template: Optional[str] = None,
+    format_spec: Optional[str] = None,
+    is_mp3: bool = False,
+) -> dict:
+    """Builds hardened yt-dlp options preventing HTTP 403 Forbidden and playlist/filesize abuse."""
     opts = {
+        "noplaylist": True,
+        "max_downloads": 1,
+        "max_filesize": MAX_DOWNLOAD_BYTES,
         "socket_timeout": 30,
         "retries": 10,
         "fragment_retries": 10,
