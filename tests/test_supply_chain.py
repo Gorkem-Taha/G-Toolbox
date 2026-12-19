@@ -1,6 +1,8 @@
 """Phase 2 supply-chain tests: TLS, pinned hashes, signed updates."""
 import base64
+import hashlib
 import io
+import re
 import ssl
 import urllib.request
 import zipfile
@@ -129,9 +131,17 @@ def _zip(files: dict) -> bytes:
     return buf.getvalue()
 
 
-def _release(monkeypatch, key, zip_bytes, tag="v9.9.9", tamper_zip=False, sign=True):
-    import hashlib
-    name = f"G-Toolbox-{tag}-Windows.zip"
+def _release(
+    monkeypatch,
+    key,
+    zip_bytes,
+    tag="v9.9.9",
+    tamper_zip=False,
+    sign=True,
+    asset_name=None,
+    platform="win32",
+):
+    name = asset_name or f"G-Toolbox-{tag}-Windows.zip"
     sums = f"{hashlib.sha256(zip_bytes).hexdigest()}  {name}\n".encode()
     assets = {
         name: zip_bytes + (b"x" if tamper_zip else b""),
@@ -142,6 +152,9 @@ def _release(monkeypatch, key, zip_bytes, tag="v9.9.9", tamper_zip=False, sign=T
     rel = {"tag_name": tag, "assets": [{"name": n, "browser_download_url": f"https://dl/{n}"} for n in assets]}
     monkeypatch.setattr(gt_updates, "_latest_release", lambda: rel)
     monkeypatch.setattr(gt_updates, "_http_get", lambda url, **kw: assets[url.rsplit("/", 1)[1]])
+    if platform is not None:
+        monkeypatch.setattr(gt_updates.sys, "platform", platform)
+    monkeypatch.delenv("APPIMAGE", raising=False)
 
 
 def test_manifest_signature_valid_and_tampered(signing_key):
@@ -194,7 +207,56 @@ def test_update_rejects_wrong_key(local_client, monkeypatch, tmp_path):
     assert r.status_code == 500 and "signature" in r.json()["message"]
 
 
-def test_update_noop_when_current(local_client, signing_key, monkeypatch):
+def test_update_rejects_rollback_downgrade_replay(local_client, signing_key, monkeypatch, tmp_path):
+    """GitHub API tag_name v9.9.9 paired with a validly signed v4.0.0 manifest must be rejected."""
+    monkeypatch.setattr(gt_updates, "BASE_DIR", tmp_path)
+    _release(
+        monkeypatch,
+        signing_key,
+        _zip({"main.py": "# old vulnerable"}),
+        tag="v9.9.9",
+        asset_name="G-Toolbox-v4.0.0-Windows.zip",
+    )
+    r = local_client.post("/apply-update")
+    assert r.status_code >= 400
+    assert "downgrade" in r.json()["message"].lower() or "replay" in r.json()["message"].lower()
+    assert not (tmp_path / "main.py").exists()
+
+
+def test_update_rejects_tag_version_mismatch(local_client, signing_key, monkeypatch, tmp_path):
+    """Signed manifest version newer than current but different from release tag must be rejected."""
+    monkeypatch.setattr(gt_updates, "BASE_DIR", tmp_path)
+    _release(
+        monkeypatch,
+        signing_key,
+        _zip({"main.py": "# mismatch"}),
+        tag="v9.9.9",
+        asset_name="G-Toolbox-v9.9.8-Windows.zip",
+    )
+    r = local_client.post("/apply-update")
+    assert r.status_code >= 400
+    assert "does not match" in r.json()["message"].lower()
+    assert not (tmp_path / "main.py").exists()
+
+
+def test_update_rejects_non_windows_zip_apply(local_client, signing_key, monkeypatch, tmp_path):
+    """On Linux (non-Windows), /apply-update must refuse to apply a -Windows.zip release."""
+    monkeypatch.setattr(gt_updates, "BASE_DIR", tmp_path)
+    _release(
+        monkeypatch,
+        signing_key,
+        _zip({"main.py": "# windows build"}),
+        tag="v9.9.9",
+        platform="linux",
+    )
+    r = local_client.post("/apply-update")
+    assert r.status_code >= 400
+    assert "not supported" in r.json()["message"].lower()
+    assert not (tmp_path / "main.py").exists()
+
+
+def test_update_noop_when_current(local_client, signing_key, monkeypatch, tmp_path):
+    monkeypatch.setattr(gt_updates, "BASE_DIR", tmp_path)
     _release(monkeypatch, signing_key, _zip({"main.py": "x"}), tag="v" + gt_config.APP_VERSION)
     r = local_client.post("/apply-update")
     assert r.json()["status"] == "up_to_date"
@@ -242,3 +304,68 @@ def test_published_public_key_matches_embedded_key():
     pub = serialization.load_pem_public_key(pem).public_bytes(serialization.Encoding.Raw,
                                                                serialization.PublicFormat.Raw)
     assert base64.b64encode(pub).decode() == gt_updates.UPDATE_PUBLIC_KEY_B64
+
+
+# ── Dependency locks, AppImage LGPL FFmpeg, CI workflow pinning ──
+
+def test_requirements_core_and_lock_hashes():
+    root = Path(main.__file__).parent
+    core_lines = [
+        line.split("#", 1)[0].strip().lower()
+        for line in (root / "requirements-core.txt").read_text(encoding="utf-8").splitlines()
+    ]
+    core_pkgs = {
+        re.split(r"[=<>!~\[\s]", line, maxsplit=1)[0]
+        for line in core_lines
+        if line and not line.startswith("-")
+    }
+    assert "cryptography" in core_pkgs
+    assert "aiofiles" not in core_pkgs
+    assert "ffmpeg-python" not in core_pkgs
+
+    lock_files = sorted(root.glob("*.lock"))
+    assert len(lock_files) >= 3
+    for lf in lock_files:
+        content = lf.read_text(encoding="utf-8")
+        assert "--hash=sha256:" in content, f"{lf.name} missing --hash=sha256:"
+
+
+def test_appimage_script_pins_lgpl_ffmpeg_with_sha256():
+    root = Path(main.__file__).parent
+    script = (root / "scripts" / "build_appimage.sh").read_text(encoding="utf-8")
+    asset_match = re.search(r'^FFMPEG_ASSET="([^"]+)"', script, re.MULTILINE)
+    sha_match = re.search(r'^FFMPEG_SHA256="([0-9a-f]{64})"', script, re.MULTILINE)
+    url_match = re.search(r'^FFMPEG_URL="([^"]+)"', script, re.MULTILINE)
+
+    assert asset_match is not None, "FFMPEG_ASSET not defined"
+    assert "lgpl" in asset_match.group(1).lower()
+    assert "-gpl-" not in asset_match.group(1).lower()
+    assert sha_match is not None, "Hardcoded 64-hex FFMPEG_SHA256 not found"
+    assert url_match is not None, "FFMPEG_URL not defined"
+    assert "/latest/" not in url_match.group(1).lower()
+
+
+def test_github_workflows_pin_actions_to_sha_and_disable_persist_credentials():
+    root = Path(main.__file__).parent
+    workflows = sorted((root / ".github" / "workflows").glob("*.yml"))
+    assert workflows, "No workflow files found"
+
+    sha_pin_re = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+    for wf in workflows:
+        text = wf.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        for idx, line in enumerate(lines):
+            m = re.match(r"^\s*-?\s*uses:\s*([^\s#]+)", line)
+            if not m:
+                continue
+            ref = m.group(1).strip("'\"")
+            if ref.startswith("./"):
+                continue  # reusable local workflow
+            assert sha_pin_re.match(ref), f"{wf.name}:{idx + 1} unpinned action: {ref}"
+
+            if ref.startswith("actions/checkout@"):
+                # Inspect the step's `with:` block for persist-credentials: false
+                block = "\n".join(lines[idx + 1:idx + 8])
+                assert "persist-credentials: false" in block, (
+                    f"{wf.name}:{idx + 1} actions/checkout missing persist-credentials: false"
+                )

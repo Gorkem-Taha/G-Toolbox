@@ -22,9 +22,18 @@ def test_server_reports_version(local_client):
 
 def test_no_hardcoded_versions():
     """App version numbers must not be duplicated in other files."""
-    pattern = re.compile(r"(G-Toolbox/|\bv)4\.\d|versionName \"|versionCode \d|Toolbox v\d")
-    for rel in ("launcher/Launcher.cs", "android/app/build.gradle", "static/js/app.js", "templates/index.html",
-                *[str(p.relative_to(ROOT)) for p in (ROOT / "gtoolbox").rglob("*.py")]):
+    major = re.escape(gtoolbox.__version__.split(".", 1)[0])
+    pattern = re.compile(
+        rf"(G-Toolbox/|\bv)(?:{major}|[4-9])\.\d|versionName \"|versionCode \d|Toolbox v\d"
+    )
+    for rel in (
+        "desktop_app.py",
+        "launcher/Launcher.cs",
+        "android/app/build.gradle",
+        "static/js/app.js",
+        "templates/index.html",
+        *[str(p.relative_to(ROOT)) for p in (ROOT / "gtoolbox").rglob("*.py")],
+    ):
         text = (ROOT / rel).read_text(encoding="utf-8")
         assert not pattern.search(text), f"hard-coded version in {rel}: {pattern.search(text).group(0)}"
 

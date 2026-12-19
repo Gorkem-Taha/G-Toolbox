@@ -1,17 +1,23 @@
 """Phase 3 functional regression tests (uses the real ffmpeg when available)."""
+import asyncio
 import io
 import json
 import shutil
 import subprocess
+import sys
 import time
+import types
 import zipfile
 
 import pyAesCrypt
 import pytest
+from fastapi import HTTPException, UploadFile
 from PIL import Image, ImageSequence
 
 import gtoolbox.downloads as gt_downloads
+import gtoolbox.files as gt_files
 import gtoolbox.media as gt_media
+import gtoolbox.routers.media as gt_routers_media
 
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 
@@ -168,6 +174,47 @@ def test_denoise_clamps_out_of_range(local_client, media):
     r = local_client.post("/clean-audio-noise", files={"file": ("a.wav", (media / "a48k.wav").read_bytes(), "audio/wav")},
                           data={"noise_reduction_db": "100"})
     assert r.status_code == 200, r.text[:300]
+    assert len(r.content) > 0
+
+
+def test_denoise_uses_afftdn_nr_parameter(local_client, monkeypatch):
+    seen_cmds = []
+
+    def fake_run(cmd, **kw):
+        seen_cmds.append(cmd)
+        out_path = cmd[-1]
+        with open(out_path, "wb") as f:
+            f.write(b"ID3fake-mp3-payload")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(gt_routers_media.subprocess, "run", fake_run)
+
+    r1 = local_client.post(
+        "/clean-audio-noise",
+        files={"file": ("a.wav", b"RIFF0000WAVE", "audio/wav")},
+        data={"noise_reduction_db": "100"},
+    )
+    assert r1.status_code == 200
+    af1 = seen_cmds[-1][seen_cmds[-1].index("-af") + 1]
+    assert "afftdn=nr=97:" in af1
+
+    r2 = local_client.post(
+        "/clean-audio-noise",
+        files={"file": ("a.wav", b"RIFF0000WAVE", "audio/wav")},
+        data={"noise_reduction_db": "12.5"},
+    )
+    assert r2.status_code == 200
+    af2 = seen_cmds[-1][seen_cmds[-1].index("-af") + 1]
+    assert "afftdn=nr=12.5:" in af2
+
+    r3 = local_client.post(
+        "/clean-audio-noise",
+        files={"file": ("a.wav", b"RIFF0000WAVE", "audio/wav")},
+        data={"noise_preset": "medium"},
+    )
+    assert r3.status_code == 200
+    af3 = seen_cmds[-1][seen_cmds[-1].index("-af") + 1]
+    assert "afftdn=nr=14:" in af3
 
 
 @needs_ffmpeg
@@ -258,7 +305,192 @@ def test_purge_finished_download_tasks(tmp_path):
     f.write_bytes(b"x")
     gt_downloads._download_tasks["old"] = {"created": time.time() - 7 * 3600, "status": "done", "filepath": str(f)}
     gt_downloads._download_tasks["running"] = {"created": time.time() - 7 * 3600, "status": "downloading"}
-    gt_downloads.purge_finished_download_tasks()
-    assert "old" not in gt_downloads._download_tasks and not f.exists()
-    assert "running" in gt_downloads._download_tasks
-    gt_downloads._download_tasks.pop("running")
+    try:
+        gt_downloads.purge_finished_download_tasks()
+        assert "old" not in gt_downloads._download_tasks and not f.exists()
+        assert "running" in gt_downloads._download_tasks
+    finally:
+        gt_downloads._download_tasks.pop("old", None)
+        gt_downloads._download_tasks.pop("running", None)
+
+
+# ── Audit remediation: PDF, Vault, Metadata, Convert, Subtitles, Uploads ──
+
+def test_pdf_merge_same_filename_keeps_both_documents(local_client):
+    from pypdf import PdfReader
+    r = local_client.post(
+        "/pdf-merge",
+        files=[
+            ("files", ("invoice.pdf", _pdf(1), "application/pdf")),
+            ("files", ("invoice.pdf", _pdf(2), "application/pdf")),
+        ],
+    )
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "application/pdf"
+    assert len(PdfReader(io.BytesIO(r.content)).pages) == 3
+
+
+def test_pdf_extract_text_happy_and_corrupt(local_client):
+    r_ok = local_client.post(
+        "/pdf-extract-text",
+        files={"file": ("doc.pdf", _pdf(2), "application/pdf")},
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    data = r_ok.json()
+    assert data["success"] is True
+    assert data["pages"] == 2
+    assert "--- PAGE 1 ---" in data["text"] and "--- PAGE 2 ---" in data["text"]
+
+    r_bad = local_client.post(
+        "/pdf-extract-text",
+        files={"file": ("broken.pdf", b"not a valid pdf file", "application/pdf")},
+    )
+    assert r_bad.status_code == 400
+
+
+def test_encrypt_empty_password_rejected(local_client):
+    r = local_client.post(
+        "/encrypt-file",
+        files=[("files", ("note.txt", b"secret", "text/plain"))],
+        data={"password": ""},
+    )
+    assert r.status_code == 400
+
+
+def test_encrypt_duplicate_folder_filenames_deduplicated_in_zip(local_client, tmp_path):
+    r = local_client.post(
+        "/encrypt-file",
+        data={"password": "pw"},
+        files=[
+            ("files", ("docs/report.txt", b"first-content", "text/plain")),
+            ("files", ("docs/report.txt", b"second-content", "text/plain")),
+        ],
+    )
+    assert r.status_code == 200, r.text
+    enc, dec = tmp_path / "dup.enc", tmp_path / "dup.zip"
+    enc.write_bytes(r.content)
+    pyAesCrypt.decryptFile(str(enc), str(dec), "pw", 64 * 1024)
+    with zipfile.ZipFile(dec) as zf:
+        names = zf.namelist()
+        assert len(names) == 2
+        assert len(set(names)) == 2
+        assert zf.read(names[0]) == b"first-content"
+        assert zf.read(names[1]) == b"second-content"
+
+
+def test_decrypt_wrong_password_and_uppercase_jpg_mime(local_client):
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), (12, 34, 56)).save(buf, "JPEG")
+    jpg_bytes = buf.getvalue()
+
+    enc = local_client.post(
+        "/encrypt-file",
+        files=[("files", ("PHOTO.JPG", jpg_bytes, "image/jpeg"))],
+        data={"password": "correct-pw"},
+    )
+    assert enc.status_code == 200
+
+    bad = local_client.post(
+        "/decrypt-file",
+        files={"file": ("PHOTO.JPG.enc", enc.content, "application/octet-stream")},
+        data={"password": "wrong-pw"},
+    )
+    assert bad.status_code == 400
+
+    ok = local_client.post(
+        "/decrypt-file",
+        files={"file": ("PHOTO.JPG.enc", enc.content, "application/octet-stream")},
+        data={"password": "correct-pw"},
+    )
+    assert ok.status_code == 200
+    assert ok.headers["content-type"] == "image/jpeg"
+    assert ok.content == jpg_bytes
+
+
+def test_view_metadata_returns_exif_and_dimensions(local_client):
+    im = Image.new("RGB", (32, 16), (10, 20, 30))
+    exif = im.getexif()
+    exif[0x010F] = "AuditCam"
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", exif=exif)
+
+    r = local_client.post("/view-metadata", files={"file": ("meta.jpg", buf.getvalue(), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["format"] == "JPEG"
+    assert data["size"] == "32x16"
+    assert data["tags"]["Make"] == "AuditCam"
+    assert data["tag_count"] >= 1
+
+
+def test_convert_cross_category_and_universal(local_client):
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), (200, 100, 50)).save(buf, "PNG")
+    png_bytes = buf.getvalue()
+
+    cross = local_client.post(
+        "/convert",
+        files={"file": ("img.png", png_bytes, "image/png")},
+        data={"target_format": "mp4"},
+    )
+    assert cross.status_code == 400
+
+    uni_ok = local_client.post(
+        "/convert-universal",
+        files={"file": ("img.png", png_bytes, "image/png")},
+        data={"target_format": "jpeg"},
+    )
+    assert uni_ok.status_code == 200
+    assert uni_ok.headers["content-type"] == "image/jpeg"
+
+    uni_bad = local_client.post(
+        "/convert-universal",
+        files={"file": ("img.png", png_bytes, "image/png")},
+        data={"target_format": "not_a_real_fmt"},
+    )
+    assert uni_bad.status_code == 400
+
+
+@needs_ffmpeg
+def test_burn_subtitles_turkish_windows_1254_encoding(local_client, media):
+    srt_cp1254 = "1\n00:00:00,000 --> 00:00:01,500\nÇağdaş Türkçe şğüöçıİ\n".encode("cp1254")
+    r = local_client.post(
+        "/burn-subtitles",
+        files={
+            "video": ("v.mp4", (media / "v.mp4").read_bytes(), "video/mp4"),
+            "subtitle": ("turkish.srt", srt_cp1254, "text/plain"),
+        },
+    )
+    assert r.status_code == 200, r.text[:300]
+    assert r.headers["content-type"] == "video/mp4"
+    assert len(r.content) > 0
+
+
+def test_cleanup_files_and_memory_handles_broken_torch(monkeypatch, tmp_path):
+    target = tmp_path / "to_delete.bin"
+    target.write_bytes(b"payload")
+
+    class BrokenCuda:
+        @staticmethod
+        def is_available():
+            raise OSError("Simulated torch/CUDA DLL failure")
+
+    fake_torch = types.SimpleNamespace(cuda=BrokenCuda())
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    gt_files.cleanup_files_and_memory(target)
+    assert not target.exists()
+
+
+def test_save_upload_enforces_max_bytes_and_deletes_partial(tmp_path):
+    dest = tmp_path / "oversized.bin"
+    upload = UploadFile(filename="oversized.bin", file=io.BytesIO(b"x" * 2048))
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(gt_files.save_upload(upload, dest, max_bytes=1024))
+    assert exc_info.value.status_code == 413
+    assert not dest.exists()
+
+
+def test_dead_upload_route_is_removed(local_client):
+    r = local_client.post("/upload", files={"file": ("a.txt", b"hi", "text/plain")})
+    assert r.status_code in (404, 405)

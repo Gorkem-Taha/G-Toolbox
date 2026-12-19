@@ -5,14 +5,37 @@ from pathlib import Path
 
 import gtoolbox.ai as gt_ai
 import gtoolbox.config as gt_config
+import gtoolbox.routers.updates as gt_routers_updates
+import gtoolbox.updates as gt_updates
 
 ROOT = Path(__file__).resolve().parents[1]
 
+_REMOTE_ASSET_RE = re.compile(
+    r"""(?:src|href)\s*=\s*["'](?:https?:)?//"""
+    r"""|@import\s+(?:url\s*\(\s*)?["']?(?:https?:)?//"""
+    r"""|url\s*\(\s*["']?(?:https?:)?//""",
+    re.IGNORECASE,
+)
+_QUOTED_REMOTE_URL_RE = re.compile(r"""["'](?:https?:)?//""", re.IGNORECASE)
+
 
 def test_no_remote_assets_in_ui():
-    for rel in ("templates/index.html", "static/css/style.css", "static/vendor/fonts/fonts.css"):
+    for rel in (
+        "templates/index.html",
+        "static/css/style.css",
+        "static/vendor/fonts/fonts.css",
+        "static/sw.js",
+    ):
         text = (ROOT / rel).read_text(encoding="utf-8")
-        assert not re.search(r"(src|href)=\"https?://|@import url\('https?://|url\(https?://", text), rel
+        assert not _REMOTE_ASSET_RE.search(text), rel
+
+    # Also verify sw.js contains no remote or protocol-relative URL literals (ignoring // comments).
+    sw_lines = [
+        line.split("//", 1)[0]
+        for line in (ROOT / "static/sw.js").read_text(encoding="utf-8").splitlines()
+    ]
+    sw_code = "\n".join(sw_lines)
+    assert not _QUOTED_REMOTE_URL_RE.search(sw_code), "static/sw.js references remote URL"
 
 
 def test_vendored_assets_exist(local_client):
@@ -56,6 +79,7 @@ def test_pip_installs_into_target_when_set(monkeypatch, tmp_path):
 
 
 def test_update_refused_on_read_only_install(local_client, monkeypatch):
-    monkeypatch.setattr(os, "access", lambda p, m: False)
+    monkeypatch.setattr(gt_updates, "install_is_writable", lambda: False)
+    monkeypatch.setattr(gt_routers_updates, "install_is_writable", lambda: False)
     r = local_client.post("/apply-update")
     assert r.status_code == 409

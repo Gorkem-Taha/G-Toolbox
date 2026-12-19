@@ -1,5 +1,6 @@
 """Phase 1 security regression tests (access control, injection, XSS sinks)."""
 import io
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -7,6 +8,8 @@ from PIL import Image
 import main
 import gtoolbox.ai as gt_ai
 import gtoolbox.dialogs as gt_dialogs
+import gtoolbox.files as gt_files
+import gtoolbox.net as gt_net
 import gtoolbox.routers.ai as gt_routers_ai
 import gtoolbox.security as gt_security
 
@@ -142,9 +145,13 @@ def test_error_page_escapes_and_hides_traceback(local_client, monkeypatch):
     def boom():
         raise RuntimeError("<script>alert(1)</script>")
     monkeypatch.setattr(gt_routers_ai, "check_ai_models_status", boom)
-    client = type(local_client)(main.app, base_url="http://127.0.0.1:8000",
-                                client=("127.0.0.1", 1), raise_server_exceptions=False)
-    r = client.get("/api/ai-status", headers={"accept": "text/html"})
+    with type(local_client)(
+        main.app,
+        base_url="http://127.0.0.1:8000",
+        client=("127.0.0.1", 1),
+        raise_server_exceptions=False,
+    ) as client:
+        r = client.get("/api/ai-status", headers={"accept": "text/html"})
     assert r.status_code == 500
     assert "<script>" not in r.text
     assert "Traceback" not in r.text
@@ -161,3 +168,94 @@ def test_ai_status_hides_paths(local_client):
 def test_whisper_rejects_arbitrary_models(name):
     with pytest.raises(ValueError):
         gt_ai.get_whisper_model(name)
+
+
+# ── Audit remediation: Zip-Slip, filename sanitization, SSRF, redirects, auth, SW ──
+
+@pytest.mark.parametrize("raw", ["C:../evil.txt", "C:..\\..\\evil.txt", "../../etc/passwd", "a/../b/../../c.txt"])
+def test_safe_arcname_blocks_drive_prefixed_traversal(raw):
+    res = gt_files._safe_arcname(raw)
+    assert ".." not in res.split("/")
+    assert not res.startswith("/")
+    assert ":" not in res
+
+
+def test_safe_filename_sanitizes_dangerous_inputs():
+    none_res = gt_files._safe_filename(None)
+    assert none_res and "/" not in none_res and "\\" not in none_res
+
+    assert gt_files._safe_filename(r"..\..\evil.png") == "evil.png"
+
+    con_res = gt_files._safe_filename("CON.txt")
+    assert con_res.upper() != "CON.TXT"
+    assert con_res.endswith(".txt")
+    assert con_res.startswith("_")
+
+    nul_res = gt_files._safe_filename("a\x00b.png")
+    assert "\x00" not in nul_res and nul_res == "ab.png"
+
+    pct_res = gt_files._safe_filename("clip%d.mp4")
+    assert "%" not in pct_res and pct_res.endswith(".mp4")
+
+    long_res = gt_files._safe_filename("a" * 250 + ".png")
+    assert len(long_res) <= 130 and long_res.endswith(".png")
+
+
+@pytest.mark.parametrize("bad_url", [
+    "http://127.0.0.1:8000",
+    "http://[::1]:8000",
+    "http://[::ffff:127.0.0.1]/x",
+    "http://169.254.169.254/latest",
+    "file:///etc/passwd",
+    "ytsearch10:cats",
+])
+def test_validate_public_http_url_rejects_ssrf_and_bad_schemes(bad_url):
+    with pytest.raises(ValueError):
+        gt_net.validate_public_http_url(bad_url)
+
+
+def test_pairing_link_blocks_open_redirect(lan_enabled, remote_client):
+    r = remote_client.get(f"http://192.168.1.105:8000//evil.com/?token={gt_security.ACCESS_TOKEN}")
+    assert r.status_code == 303
+    assert r.headers["location"] == "/"
+
+
+def test_stale_cookie_with_valid_header_token_succeeds(lan_enabled, remote_client):
+    remote_client.cookies.set(gt_security.TOKEN_COOKIE, "stale-old-token-value")
+    r = remote_client.get("/", headers={"x-gtoolbox-token": gt_security.ACCESS_TOKEN})
+    assert r.status_code == 200
+
+
+def test_rotate_access_token_invalidates_previous_cookie(lan_enabled, remote_client):
+    old_token = gt_security.ACCESS_TOKEN
+    remote_client.cookies.set(gt_security.TOKEN_COOKIE, old_token)
+    assert remote_client.get("/").status_code == 200
+
+    new_token = gt_security.rotate_access_token()
+    assert new_token != old_token
+    assert remote_client.get("/").status_code == 401
+
+    remote_client.cookies.set(gt_security.TOKEN_COOKIE, new_token)
+    assert remote_client.get("/").status_code == 200
+
+
+@pytest.mark.parametrize("bad_host", ["[::1]evil.com", "[::1", "127.0.0.1:abc", "8.8.8.8:8000"])
+def test_host_header_allowed_rejects_malformed_and_public(bad_host):
+    assert gt_security._host_header_allowed(bad_host) is False
+
+
+@pytest.mark.parametrize("good_host", ["127.0.0.1:8000", "[::1]:8000", "localhost:8000"])
+def test_host_header_allowed_accepts_loopback(good_host):
+    assert gt_security._host_header_allowed(good_host) is True
+
+
+def test_purge_vram_is_loopback_only(lan_enabled, remote_client):
+    remote_client.cookies.set(gt_security.TOKEN_COOKIE, gt_security.ACCESS_TOKEN)
+    r = remote_client.post("/api/purge-vram")
+    assert r.status_code == 403
+
+
+def test_service_worker_never_caches_query_token_or_redirects():
+    sw = (Path(main.__file__).parent / "static" / "sw.js").read_text(encoding="utf-8")
+    assert "!url.search" in sw
+    assert "!resp.redirected" in sw
