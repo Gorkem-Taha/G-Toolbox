@@ -37,7 +37,8 @@ jobs:
     needs: tests
     uses: ./.github/workflows/build-apk.yml
     with:
-      require_release_signing: true
+      # Flip to true once ANDROID_KEYSTORE_* secrets are configured in repo settings.
+      require_release_signing: false
     secrets:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

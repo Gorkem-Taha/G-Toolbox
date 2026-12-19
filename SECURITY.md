@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-Only the latest `4.5.x` release receives security fixes.
+Only the latest `4.6.x` release receives security fixes.
 
 | Version | Supported |
 | :--- | :---: |
-| `4.5.x` | Yes |
-| `< 4.5` | No |
+| `4.6.x` | Yes |
+| `< 4.6` | No |
 
 ## Reporting a Vulnerability
 
