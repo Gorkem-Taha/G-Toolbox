@@ -18,7 +18,11 @@ for (const { pkg, weights } of families) {
     const css = readFileSync(join(base, `${w}.css`), "utf8");
     for (const block of css.split(/(?=\/\* )/)) {
       if (!/-(latin|latin-ext)-\d+-normal \*\//.test(block)) continue;
-      const file = block.match(/url\(\.\/files\/([^)]+\.woff2)\)/)[1];
+      const match = block.match(/url\(\.\/files\/([^)]+\.woff2)\)/);
+      if (!match) {
+        throw new Error(`Could not extract woff2 filename from ${pkg}/${w}.css`);
+      }
+      const file = match[1];
       cpSync(join(base, "files", file), join(dst, "files", file));
       out += block
         .replace(/src: [^;]+;/, `src: url(./files/${file}) format('woff2');`)

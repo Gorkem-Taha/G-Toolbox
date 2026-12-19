@@ -10,10 +10,10 @@
     "vendor:qrcode": "node -e \"const fs=require('fs');fs.mkdirSync('static/vendor/qrcode',{recursive:true});fs.copyFileSync('node_modules/qrcode-generator/qrcode.js','static/vendor/qrcode/qrcode.js')\""
   },
   "devDependencies": {
-    "@fontsource/inter": "^5.1.0",
-    "@fontsource/jetbrains-mono": "^5.1.0",
+    "@fontsource/inter": "5.1.0",
+    "@fontsource/jetbrains-mono": "5.1.0",
     "@fortawesome/fontawesome-free": "6.5.1",
-    "qrcode-generator": "^1.4.4",
+    "qrcode-generator": "1.4.4",
     "tailwindcss": "3.4.17"
   }
 }

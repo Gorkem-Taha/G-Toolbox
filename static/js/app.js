@@ -5,7 +5,6 @@
 // 'local' (client-side Canvas processing where possible).
 let currentMode = localStorage.getItem('gtoolbox_mode') || 'pc';
 if (currentMode !== 'pc' && currentMode !== 'local') currentMode = 'pc';
-let customServerUrl = '';
 localStorage.removeItem('gtoolbox_server_url');
 
 // Escapes text for safe interpolation into HTML templates.
@@ -13,6 +12,66 @@ function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, ch => ({
         "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
     }[ch]));
+}
+
+// Extracts a human-readable error message from a failed fetch Response.
+async function extractErrorMessage(resp, fallback) {
+    try {
+        const data = await resp.json();
+        return data.message || data.detail || data.error || fallback;
+    } catch {
+        try {
+            const text = (await resp.text()).trim();
+            return text || fallback;
+        } catch {
+            return fallback;
+        }
+    }
+}
+
+// Parses filename from a Content-Disposition response header.
+function parseContentDispositionFilename(resp, fallback) {
+    const cd = resp.headers.get("content-disposition") || "";
+    const starMatch = cd.match(/filename\*\s*=\s*UTF-8''([^;\r\n]+)/i);
+    if (starMatch && starMatch[1]) {
+        try {
+            const decoded = decodeURIComponent(starMatch[1].trim().replace(/^["']|["']$/g, ""));
+            if (decoded) return decoded;
+        } catch {
+            // Fall through to plain filename parsing
+        }
+    }
+    const match = cd.match(/filename\s*=\s*(?:"([^"]+)"|([^;\r\n]+))/i);
+    if (match) {
+        const name = (match[1] || match[2] || "").trim();
+        if (name) return name;
+    }
+    return fallback;
+}
+
+// Validates that an external image/media URL uses http: or https:.
+function isSafeHttpUrl(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    try {
+        const u = new URL(raw, window.location.origin);
+        return u.protocol === 'http:' || u.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
+// Maps an image MIME type to a clean file extension.
+function mimeToImageExt(mime, fallback = 'png') {
+    const m = String(mime || '').toLowerCase().split(';')[0].trim();
+    const map = {
+        'image/png': 'png',
+        'image/jpeg': 'jpg',
+        'image/webp': 'webp',
+        'image/bmp': 'bmp',
+        'image/tiff': 'tiff',
+        'image/gif': 'gif'
+    };
+    return map[m] || fallback;
 }
 
 // True when this page runs on the computer hosting G-Toolbox (desktop window or
@@ -89,8 +148,24 @@ const translations = {
         ai_models_installed_all: "All Models Installed",
         models_installed_ok: "Installed",
         models_missing: "Not Installed",
-        models_downloading: "Downloading Models...",
-        models_ready: "All Models Ready!",
+        models_downloading: "Downloading models...",
+        models_ready: "All AI Models Ready!",
+        checking: "Checking...",
+        loading: "Loading...",
+        status_checking: "Checking status...",
+        btn_change_server: "Change server",
+        btn_rotate_token: "Rotate pairing key",
+        btn_restart_admin: "Restart as Administrator",
+        btn_open_security: "Open Windows Security",
+        upscale_engine_title: "AI Processing Engine",
+        upscale_model_photo: "Photo & Realistic",
+        upscale_model_anime: "Anime & Digital Art",
+        upscale_model_anime_desc: "Fast Anime 6B (Crisp lines)",
+        fx_preset_fast_btn: "⚡ 1.25x Fast",
+        fx_preset_reset_btn: "🔄 Standard (1.0x)",
+        mode_badge_pc: "PC Server",
+        mode_badge_local: "Local Device",
+        unknown: "Unknown",
         btn_fullscreen: "Fullscreen",
         btn_go_tool: "Go to Tool",
         sidebar_tools: "Tools",
@@ -272,13 +347,63 @@ const translations = {
         toast_success: "Success!",
         toast_error: "Error!",
         toast_info: "Info",
+        toast_warning: "Warning",
         connecting: "Connecting...",
         poll_failed: "Progress poll failed",
         unsupported_format: "This file format is not supported yet.",
         no_format_found: "No such format found.",
+        file_ready_select_target: "file loaded! Select a target format.",
         converting: "Converting...",
         conversion_failed: "Conversion failed.",
         conversion_success: "Conversion Successful!",
+        local_convert_done: "[Local Device] Conversion complete:",
+        image_load_failed: "Image could not be loaded.",
+        image_encode_failed: "Image could not be encoded.",
+        bg_removed_done: "Background removed successfully!",
+        fetch_info_first: "Please fetch video info first.",
+        stems_done: "Separation complete!",
+        stems_downloaded: "Separated tracks downloaded:",
+        stems_failed: "Separation failed.",
+        transcribe_done: "Transcription complete!",
+        transcribe_success: "Transcript generated successfully.",
+        transcribe_failed: "Transcription failed.",
+        transcribe_more_downloaded: "... (full file downloaded)",
+        meta_read_failed: "Could not read metadata tags.",
+        meta_scanned: "metadata tags scanned.",
+        meta_stripped_local: "[Local Device] Metadata stripped in browser:",
+        meta_stripped: "Metadata stripped and clean image downloaded:",
+        meta_strip_failed: "Metadata stripping failed.",
+        anim_done: "Animation generated successfully!",
+        anim_downloaded: "Animation downloaded:",
+        anim_failed: "Animation creation failed.",
+        sub_done: "Subtitles burned successfully!",
+        sub_downloaded: "Subtitled video downloaded:",
+        sub_failed: "Subtitle burning failed.",
+        pdf_merge_done: "PDFs merged successfully!",
+        pdf_merge_downloaded: "Merged PDF downloaded!",
+        pdf_merge_failed: "PDF merge failed.",
+        pdf_split_done: "Pages extracted successfully!",
+        pdf_split_downloaded: "Split PDF downloaded:",
+        pdf_split_failed: "PDF split failed.",
+        pdf_text_done: "Text extracted successfully!",
+        pdf_text_pages: "pages of text extracted!",
+        pdf_text_failed: "PDF text extraction failed.",
+        fx_done: "Effect applied successfully!",
+        fx_downloaded: "Processed audio downloaded:",
+        fx_failed: "Audio effect processing failed.",
+        noise_done: "Noise cleaned successfully!",
+        noise_downloaded: "Cleaned media downloaded:",
+        noise_failed: "Noise cleaning failed.",
+        noise_recommended: "Recommended",
+        update_failed: "Update failed.",
+        action_failed: "Operation failed.",
+        mode_updated_pc: "Mode updated: PC Server (GPU)",
+        mode_updated_local: "Mode updated: Local Device Mode",
+        file_saved_prefix: "File saved:",
+        ai_delete_failed: "An error occurred while deleting models.",
+        ai_download_failed: "Failed to download models.",
+        confirm_restart_admin: "Do you want to restart G-Toolbox as Administrator? Windows will prompt for confirmation.",
+        requesting_admin: "Requesting Administrator privileges...",
         select_image_error: "Please select an image file.",
         erasing_ai: "AI is Processing...",
         erase_success: "Magic erase completed, image is downloading! You can draw again.",
@@ -345,10 +470,6 @@ const translations = {
         opt_mobile_pc_desc: "Connects to G-Toolbox running on your PC; unlock 4K Upscaling, Vocal Separator, and Video Downloader.",
         label_enter_pc_url: "Your G-Toolbox PC Server Address:",
         btn_complete_setup: "Complete Setup & Start",
-        models_installed_ok: "Installed",
-        models_missing: "Not Installed",
-        models_downloading: "Downloading models...",
-        models_ready: "All AI Models Ready!",
         video_starting: "Starting…",
         video_downloading: "Downloading…",
         video_merging: "Merging and converting…",
@@ -400,8 +521,24 @@ const translations = {
         ai_models_installed_all: "Tüm Modeller Yüklü",
         models_installed_ok: "Yüklü",
         models_missing: "Yüklü Değil",
-        models_downloading: "Modeller İndiriliyor...",
+        models_downloading: "Modeller indiriliyor...",
         models_ready: "Tüm Modeller Hazır!",
+        checking: "Kontrol ediliyor...",
+        loading: "Yükleniyor...",
+        status_checking: "Durum kontrol ediliyor...",
+        btn_change_server: "Sunucuyu değiştir",
+        btn_rotate_token: "Eşleştirme anahtarını yenile",
+        btn_restart_admin: "Yönetici Olarak Yeniden Başlat",
+        btn_open_security: "Windows Güvenliğini Aç",
+        upscale_engine_title: "Yapay Zeka Motoru",
+        upscale_model_photo: "Fotoğraf ve Gerçekçi",
+        upscale_model_anime: "Anime ve Dijital Sanat",
+        upscale_model_anime_desc: "Hızlı Anime 6B (Keskin çizgiler)",
+        fx_preset_fast_btn: "⚡ 1.25x Hızlı",
+        fx_preset_reset_btn: "🔄 Standart (1.0x)",
+        mode_badge_pc: "PC Sunucusu",
+        mode_badge_local: "Yerel Cihaz",
+        unknown: "Bilinmeyen",
         btn_fullscreen: "Tam Ekran",
         btn_go_tool: "Araca Git",
         sidebar_tools: "Araçlar",
@@ -583,13 +720,63 @@ const translations = {
         toast_success: "Başarılı!",
         toast_error: "Hata!",
         toast_info: "Bilgi",
+        toast_warning: "Uyarı",
         connecting: "Bağlanıyor...",
         poll_failed: "İlerleme sorgusu başarısız oldu",
         unsupported_format: "Bu dosya formatı henüz desteklenmiyor.",
         no_format_found: "Böyle bir format bulunamadı.",
+        file_ready_select_target: "dosyası yüklendi! Hedef formatı seçin.",
         converting: "Dönüştürülüyor...",
         conversion_failed: "Dönüştürme işlemi başarısız oldu.",
         conversion_success: "Dönüşüm Başarılı!",
+        local_convert_done: "[Yerel Cihaz] Dönüştürme tamamlandı:",
+        image_load_failed: "Görsel yüklenemedi.",
+        image_encode_failed: "Görsel kodlanamadı.",
+        bg_removed_done: "Arka Plan Başarıyla Kaldırıldı!",
+        fetch_info_first: "Önce video bilgilerini getirin.",
+        stems_done: "Ayrıştırma Tamamlandı!",
+        stems_downloaded: "Ayrıştırılmış parçalar indirildi:",
+        stems_failed: "Ayrıştırma başarısız oldu.",
+        transcribe_done: "Transkripsiyon Tamamlandı!",
+        transcribe_success: "Transkript başarıyla oluşturuldu.",
+        transcribe_failed: "Transkripsiyon başarısız oldu.",
+        transcribe_more_downloaded: "... (tamamı indirildi)",
+        meta_read_failed: "Etiketler okunamadı.",
+        meta_scanned: "adet metaveri etiketi tarandı.",
+        meta_stripped_local: "[Yerel Cihaz] Metaveriler tarayıcıda temizlendi:",
+        meta_stripped: "Metaveriler silindi ve temiz görsel indirildi:",
+        meta_strip_failed: "Metaveri temizleme başarısız oldu.",
+        anim_done: "Animasyon Başarıyla Üretildi!",
+        anim_downloaded: "Animasyon indirildi:",
+        anim_failed: "Animasyon oluşturma başarısız oldu.",
+        sub_done: "Altyazı Başarıyla Gömüldü!",
+        sub_downloaded: "Altyazılı video indirildi:",
+        sub_failed: "Altyazı gömme işlemi başarısız oldu.",
+        pdf_merge_done: "PDF'ler Başarıyla Birleştirildi!",
+        pdf_merge_downloaded: "Birleştirilmiş PDF indirildi!",
+        pdf_merge_failed: "PDF birleştirme hatası.",
+        pdf_split_done: "Sayfalar Başarıyla Çıkarıldı!",
+        pdf_split_downloaded: "Bölünmüş PDF indirildi:",
+        pdf_split_failed: "Sayfa bölme işlemi başarısız.",
+        pdf_text_done: "Metin Başarıyla Çıkarıldı!",
+        pdf_text_pages: "sayfalık metin çıkarıldı!",
+        pdf_text_failed: "PDF metin çıkarma hatası.",
+        fx_done: "Efekt Başarıyla Uygulandı!",
+        fx_downloaded: "Efektli ses indirildi:",
+        fx_failed: "Ses efekti uygulama başarısız.",
+        noise_done: "Gürültü Başarıyla Temizlendi!",
+        noise_downloaded: "Temizlenmiş medya indirildi:",
+        noise_failed: "Dip gürültü temizleme hatası.",
+        noise_recommended: "Önerilen",
+        update_failed: "Güncelleme başarısız oldu.",
+        action_failed: "İşlem başarısız oldu.",
+        mode_updated_pc: "Mod güncellendi: PC Sunucusu (GPU)",
+        mode_updated_local: "Mod güncellendi: Yerel Cihaz Modu",
+        file_saved_prefix: "Dosya kaydedildi:",
+        ai_delete_failed: "Modeller silinirken bir hata oluştu.",
+        ai_download_failed: "Modeller indirilemedi.",
+        confirm_restart_admin: "G-Toolbox'u Yönetici olarak yeniden başlatmak istiyor musunuz? Windows onay isteyecektir.",
+        requesting_admin: "Yönetici izni isteniyor...",
         select_image_error: "Lütfen bir resim dosyası seçin.",
         erasing_ai: "Yapay Zeka İşliyor...",
         erase_success: "Sihirli silme tamamlandı, resim indiriliyor! Tekrar çizebilirsiniz.",
@@ -656,10 +843,6 @@ const translations = {
         opt_mobile_pc_desc: "Bilgisayarınızda açık olan G-Toolbox'a bağlanır; 4K Büyütme, Vokal Ayırma ve YouTube İndirici gücünü kullanır.",
         label_enter_pc_url: "Bilgisayarınızdaki G-Toolbox Sunucu Adresi:",
         btn_complete_setup: "Kurulumu Tamamla ve Başla",
-        models_installed_ok: "Yüklü",
-        models_missing: "Yüklü Değil",
-        models_downloading: "Modeller indiriliyor...",
-        models_ready: "Tüm Modeller Hazır!",
         video_starting: "Başlatılıyor…",
         video_downloading: "İndiriliyor…",
         video_merging: "Birleştirme ve dönüştürme yapılıyor…",
@@ -735,9 +918,12 @@ window.changeLanguage = function (lang) {
         }
     });
 
-    // Update dynamic sections if function is registered
+    // Update dynamic sections if functions are registered
     if (typeof window.updatePAGE_META === 'function') {
         window.updatePAGE_META();
+    }
+    if (typeof window.updateDynamicLabels === 'function') {
+        window.updateDynamicLabels();
     }
 };
 
@@ -753,6 +939,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const globalProgressPercent = document.getElementById("global-progress-percent");
 
     let globalProgressInterval = null;
+    let globalProgressHideTimer = null;
 
     function generateTaskId() {
         return 'task-' + Math.random().toString(36).substr(2, 9) + '-' + Date.now();
@@ -760,6 +947,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function startGlobalProgress(taskId) {
         if (globalProgressInterval) clearInterval(globalProgressInterval);
+        if (globalProgressHideTimer) {
+            clearTimeout(globalProgressHideTimer);
+            globalProgressHideTimer = null;
+        }
 
         if (globalProgressContainer) {
             globalProgressContainer.classList.remove("hidden");
@@ -787,13 +978,18 @@ document.addEventListener("DOMContentLoaded", () => {
     function stopGlobalProgress(isSuccess = true, msg = i18n('completed')) {
         if (globalProgressInterval) clearInterval(globalProgressInterval);
         globalProgressInterval = null;
+        if (globalProgressHideTimer) {
+            clearTimeout(globalProgressHideTimer);
+            globalProgressHideTimer = null;
+        }
 
         if (isSuccess) {
             if (globalProgressBar) globalProgressBar.style.width = "100%";
             if (globalProgressPercent) globalProgressPercent.textContent = "100%";
             if (globalProgressMessage) globalProgressMessage.textContent = msg;
 
-            setTimeout(() => {
+            globalProgressHideTimer = setTimeout(() => {
+                globalProgressHideTimer = null;
                 if (globalProgressContainer) globalProgressContainer.classList.add("hidden");
                 if (globalProgressBar) globalProgressBar.style.width = "0%";
             }, 2500);
@@ -802,6 +998,103 @@ document.addEventListener("DOMContentLoaded", () => {
             if (globalProgressBar) globalProgressBar.style.width = "0%";
         }
     }
+
+    // Prevent accidental file drops outside drop zones from navigating away
+    window.addEventListener("dragover", (e) => e.preventDefault());
+    window.addEventListener("drop", (e) => e.preventDefault());
+
+    // Hide host-only controls when accessed remotely over LAN
+    if (!IS_HOST_PAGE) {
+        [
+            "btn-purge-vram",
+            "btn-purge-vram-home",
+            "divider-purge-vram-home",
+            "btn-sync-update",
+            "btn-ai-manage",
+            "divider-ai-manage",
+            "btn-start-ai-install",
+            "btn-delete-ai-models",
+            "btn-restart-admin",
+            "btn-open-security"
+        ].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.classList.add("hidden");
+        });
+    }
+
+    // MOBILE SIDEBAR DRAWER
+    const appSidebar = document.getElementById("app-sidebar");
+    const sidebarBackdrop = document.getElementById("sidebar-backdrop");
+    const btnMobileSidebar = document.getElementById("btn-mobile-sidebar");
+
+    function closeMobileSidebar() {
+        if (appSidebar) appSidebar.classList.remove("mobile-open");
+        if (sidebarBackdrop) sidebarBackdrop.classList.add("hidden");
+        if (btnMobileSidebar) btnMobileSidebar.setAttribute("aria-expanded", "false");
+    }
+
+    function openMobileSidebar() {
+        if (appSidebar) appSidebar.classList.add("mobile-open");
+        if (sidebarBackdrop) sidebarBackdrop.classList.remove("hidden");
+        if (btnMobileSidebar) btnMobileSidebar.setAttribute("aria-expanded", "true");
+    }
+
+    if (btnMobileSidebar) {
+        btnMobileSidebar.addEventListener("click", () => {
+            if (appSidebar && appSidebar.classList.contains("mobile-open")) {
+                closeMobileSidebar();
+            } else {
+                openMobileSidebar();
+            }
+        });
+    }
+    if (sidebarBackdrop) {
+        sidebarBackdrop.addEventListener("click", closeMobileSidebar);
+    }
+
+    window.closeUpdateModal = function () {
+        const modal = document.getElementById("update-modal");
+        if (modal) modal.classList.add("hidden");
+    };
+
+    // Global Escape key handler for modals and mobile sidebar drawer
+    document.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape") return;
+        const updateModalEl = document.getElementById("update-modal");
+        if (updateModalEl && !updateModalEl.classList.contains("hidden")) {
+            window.closeUpdateModal();
+            return;
+        }
+        const deviceModalEl = document.getElementById("device-mode-modal");
+        if (deviceModalEl && !deviceModalEl.classList.contains("hidden")) {
+            window.closeDeviceModeModal();
+            return;
+        }
+        const aiModalEl = document.getElementById("ai-setup-modal");
+        if (aiModalEl && !aiModalEl.classList.contains("hidden")) {
+            window.closeAiSetupModal(false);
+            return;
+        }
+        const mobileModalEl = document.getElementById("mobile-onboarding-modal");
+        if (mobileModalEl && !mobileModalEl.classList.contains("hidden")) {
+            mobileModalEl.classList.add("hidden");
+            return;
+        }
+        if (appSidebar && appSidebar.classList.contains("mobile-open")) {
+            closeMobileSidebar();
+        }
+    });
+
+    // Keyboard accessibility (Enter / Space) for drop zones
+    document.querySelectorAll(".drop-zone[tabindex]").forEach((zone) => {
+        zone.addEventListener("keydown", (e) => {
+            if (e.target !== zone) return;
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                zone.click();
+            }
+        });
+    });
 
     // SIDEBAR NAVIGATION
     const sidebarItems = document.querySelectorAll(".sidebar-item[data-tool]");
@@ -839,7 +1132,7 @@ document.addEventListener("DOMContentLoaded", () => {
     window.changeLanguage(currentLang);
 
     sidebarItems.forEach((item) => {
-        item.addEventListener("click", () => {
+        const activateTool = () => {
             const tool = item.dataset.tool;
             if (!tool) return;
 
@@ -860,6 +1153,17 @@ document.addEventListener("DOMContentLoaded", () => {
             if (meta) {
                 pageTitle.textContent = meta.title;
                 pageSubtitle.textContent = meta.subtitle;
+            }
+
+            // Collapse mobile drawer after selecting a tool
+            closeMobileSidebar();
+        };
+
+        item.addEventListener("click", activateTool);
+        item.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                activateTool();
             }
         });
     });
@@ -885,82 +1189,27 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (btnGoHome) {
         btnGoHome.addEventListener("click", () => {
+            closeMobileSidebar();
             appView.classList.add("hidden");
             homeView.classList.remove("hidden");
 
             document.querySelector(".sidebar-item.active")?.classList.remove("active");
         });
     }
-    const UNIVERSAL_FORMATS = {
-        image: {
-            title: "Görseller",
-            icon: "fa-images",
-            color: "text-purple-400",
-            formats: [
-                { ext: "png", label: "PNG", icon: "fa-image" },
-                { ext: "jpg", label: "JPG", icon: "fa-image" },
-                { ext: "jpeg", label: "JPEG", icon: "fa-image" },
-                { ext: "webp", label: "WEBP", icon: "fa-image" },
-                { ext: "gif", label: "GIF", icon: "fa-image" },
-                { ext: "svg", label: "SVG", icon: "fa-bezier-curve" },
-                { ext: "tiff", label: "TIFF", icon: "fa-image" },
-                { ext: "ico", label: "ICO", icon: "fa-image" }
-            ]
-        },
-        video: {
-            title: "Videolar",
-            icon: "fa-film",
-            color: "text-amber-500",
-            formats: [
-                { ext: "mp4", label: "MP4", icon: "fa-film" },
-                { ext: "avi", label: "AVI", icon: "fa-film" },
-                { ext: "webm", label: "WEBM", icon: "fa-film" },
-                { ext: "mkv", label: "MKV", icon: "fa-film" },
-                { ext: "mov", label: "MOV", icon: "fa-film" },
-                { ext: "gif", label: "GIF", icon: "fa-image" }
-            ]
-        },
-        audio: {
-            title: "Sesler",
-            icon: "fa-music",
-            color: "text-green-400",
-            formats: [
-                { ext: "mp3", label: "MP3", icon: "fa-music" },
-                { ext: "wav", label: "WAV", icon: "fa-music" },
-                { ext: "ogg", label: "OGG", icon: "fa-music" },
-                { ext: "flac", label: "FLAC", icon: "fa-music" },
-                { ext: "aac", label: "AAC", icon: "fa-music" }
-            ]
-        },
-        document: {
-            title: "Belgeler",
-            icon: "fa-file-lines",
-            color: "text-blue-400",
-            formats: [
-                { ext: "docx", label: "DOCX", icon: "fa-file-word" },
-                { ext: "txt", label: "TXT", icon: "fa-file-lines" },
-                { ext: "csv", label: "CSV", icon: "fa-file-csv" },
-                { ext: "xlsx", label: "XLSX", icon: "fa-file-excel" },
-                { ext: "html", label: "HTML", icon: "fa-file-code" },
-                { ext: "md", label: "Markdown", icon: "fa-file-code" }
-            ]
-        }
-    };
 
-    // Conversion Matrix
+    // Conversion Matrix (matches backend /convert-universal supported routes)
     const conversionMap = {
         // IMAGE to ...
-        'png': ['jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tiff', 'ico', 'svg'],
+        'png': ['jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tiff', 'ico'],
         'jpg': ['png', 'webp', 'gif', 'bmp', 'tiff'],
         'jpeg': ['png', 'webp', 'gif', 'bmp', 'tiff'],
         'webp': ['png', 'jpg', 'jpeg', 'gif'],
-        'gif': ['png', 'jpg', 'jpeg', 'mp4'],
+        'gif': ['png', 'jpg', 'jpeg'],
         'bmp': ['png', 'jpg', 'jpeg'],
         'tiff': ['png', 'jpg', 'jpeg'],
-        'svg': ['png', 'jpg'],
 
         // VIDEO to ...
-        'mp4': ['avi', 'webm', 'mkv', 'mov', 'gif', 'mp3', 'wav'],
+        'mp4': ['avi', 'webm', 'mkv', 'mov', 'mp3', 'wav'],
         'avi': ['mp4', 'webm', 'mkv', 'mov', 'mp3'],
         'webm': ['mp4', 'avi', 'mkv', 'mp3'],
         'mkv': ['mp4', 'avi', 'mov', 'mp3'],
@@ -971,13 +1220,7 @@ document.addEventListener("DOMContentLoaded", () => {
         'wav': ['mp3', 'ogg', 'flac'],
         'ogg': ['mp3', 'wav', 'flac'],
         'flac': ['mp3', 'wav', 'aac'],
-        'aac': ['mp3', 'wav'],
-
-        // DOCUMENT to ...
-        'docx': ['txt'],
-        'txt': ['docx'],
-        'csv': ['xlsx'],
-        'xlsx': ['csv']
+        'aac': ['mp3', 'wav']
     };
 
     const formatDisplay = {
@@ -989,7 +1232,6 @@ document.addEventListener("DOMContentLoaded", () => {
         'bmp': { label: "BMP", icon: "fa-image" },
         'tiff': { label: "TIFF", icon: "fa-image" },
         'ico': { label: "ICO", icon: "fa-image" },
-        'svg': { label: "SVG", icon: "fa-bezier-curve" },
         'mp4': { label: "MP4", icon: "fa-film" },
         'avi': { label: "AVI", icon: "fa-film" },
         'webm': { label: "WEBM", icon: "fa-film" },
@@ -999,11 +1241,7 @@ document.addEventListener("DOMContentLoaded", () => {
         'wav': { label: "WAV", icon: "fa-music" },
         'ogg': { label: "OGG", icon: "fa-music" },
         'flac': { label: "FLAC", icon: "fa-music" },
-        'aac': { label: "AAC", icon: "fa-music" },
-        'docx': { label: "DOCX", icon: "fa-file-word" },
-        'txt': { label: "TXT", icon: "fa-file-lines" },
-        'csv': { label: "CSV", icon: "fa-file-csv" },
-        'xlsx': { label: "XLSX", icon: "fa-file-excel" }
+        'aac': { label: "AAC", icon: "fa-music" }
     };
 
     // Elements
@@ -1042,7 +1280,7 @@ document.addEventListener("DOMContentLoaded", () => {
             colTo.classList.remove("hidden");
             renderTargetList(searchTo.value);
 
-            showToast("success", `✅ ${ext.toUpperCase()} ${i18n('fetch_success')}! ${i18n('target_format')}`);
+            showToast("success", `✅ ${ext.toUpperCase()} ${i18n('file_ready_select_target')}`);
         } else {
             showToast("error", `⚠️ ${i18n('unsupported_format')}`);
             resetUniversalConverter();
@@ -1125,32 +1363,55 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     // Process Universal Conversion Request
-    btnUniConvert.addEventListener("click", () => {
+    btnUniConvert.addEventListener("click", async () => {
         if (!universalSelectedFile || !universalSelectedFormatTo) return;
 
         // Offline Client-side Local Mode for Images
         const clientImages = ['png', 'jpg', 'jpeg', 'webp'];
         const srcExt = (universalSelectedFile.name.split('.').pop() || '').toLowerCase();
         if (currentMode === 'local' && clientImages.includes(srcExt) && clientImages.includes(universalSelectedFormatTo)) {
-            const img = new Image();
-            const objUrl = URL.createObjectURL(universalSelectedFile);
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.naturalWidth;
-                canvas.height = img.naturalHeight;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                const mime = (universalSelectedFormatTo === 'jpg' || universalSelectedFormatTo === 'jpeg') ? 'image/jpeg' : (universalSelectedFormatTo === 'webp' ? 'image/webp' : 'image/png');
-                canvas.toBlob((blob) => {
-                    URL.revokeObjectURL(objUrl);
-                    const sourceName = universalSelectedFile.name.replace(/\.[^.]+$/, "");
-                    const outName = `${sourceName}.${universalSelectedFormatTo}`;
-                    downloadBlob(blob, outName);
-                    showToast("success", `🎉 [Yerel Cihaz] Dönüştürme Tamamlandı: ${outName}`);
+            btnUniConvert.disabled = true;
+            const targetFmt = universalSelectedFormatTo;
+            const fileToConvert = universalSelectedFile;
+            const objUrl = URL.createObjectURL(fileToConvert);
+            try {
+                const blob = await new Promise((resolve, reject) => {
+                    const img = new Image();
+                    img.onload = () => {
+                        try {
+                            const canvas = document.createElement('canvas');
+                            canvas.width = img.naturalWidth;
+                            canvas.height = img.naturalHeight;
+                            const ctx = canvas.getContext('2d');
+                            ctx.drawImage(img, 0, 0);
+                            const mime = (targetFmt === 'jpg' || targetFmt === 'jpeg') ? 'image/jpeg' : (targetFmt === 'webp' ? 'image/webp' : 'image/png');
+                            canvas.toBlob((outBlob) => {
+                                if (!outBlob) {
+                                    reject(new Error(i18n('image_encode_failed')));
+                                    return;
+                                }
+                                resolve(outBlob);
+                            }, mime, 0.92);
+                        } catch (err) {
+                            reject(err);
+                        }
+                    };
+                    img.onerror = () => reject(new Error(i18n('image_load_failed')));
+                    img.src = objUrl;
+                });
+                const sourceName = fileToConvert.name.replace(/\.[^.]+$/, "");
+                const outName = `${sourceName}.${targetFmt}`;
+                const saveState = await downloadBlob(blob, outName);
+                if (saveState !== 'canceled') {
+                    showToast("success", `🎉 ${i18n('local_convert_done')} ${outName}`);
                     resetUniversalConverter();
-                }, mime, 0.92);
-            };
-            img.src = objUrl;
+                }
+            } catch (err) {
+                showToast("error", `⚠️ ${err.message}`);
+            } finally {
+                URL.revokeObjectURL(objUrl);
+                btnUniConvert.disabled = false;
+            }
             return;
         }
 
@@ -1164,40 +1425,42 @@ document.addEventListener("DOMContentLoaded", () => {
         fd.append("file", universalSelectedFile);
         fd.append("target_format", universalSelectedFormatTo);
 
-        fetch(`${getApiBaseUrl()}/convert-universal`, {
-            method: "POST",
-            headers: {
-                "X-Task-ID": taskId
-            },
-            body: fd
-        })
-            .then(async response => {
-                if (!response.ok) {
-                    const errData = await response.json().catch(() => ({}));
-                    throw new Error(errData.message || "Dönüştürme işlemi başarısız oldu.");
-                }
-                return response.blob();
-            })
-            .then(blob => {
-                const sourceName = universalSelectedFile.name.replace(/\.[^.]+$/, "");
-                const outName = `${sourceName}.${universalSelectedFormatTo}`;
-                downloadBlob(blob, outName);
-                stopGlobalProgress(true, i18n('conversion_success'));
+        try {
+            const response = await fetch(`${getApiBaseUrl()}/convert-universal`, {
+                method: "POST",
+                headers: {
+                    "X-Task-ID": taskId
+                },
+                body: fd
+            });
+            if (!response.ok) {
+                const errMsg = await extractErrorMessage(response, i18n('conversion_failed'));
+                throw new Error(errMsg);
+            }
+            const blob = await response.blob();
+            const sourceName = universalSelectedFile.name.replace(/\.[^.]+$/, "");
+            const outName = `${sourceName}.${universalSelectedFormatTo}`;
+            const saveState = await downloadBlob(blob, outName);
+            stopGlobalProgress(true, i18n('conversion_success'));
+            if (saveState !== 'canceled') {
                 showToast("success", `🎉 ${i18n('conversion_success')} — ${outName}`);
                 resetUniversalConverter();
-            })
-            .catch(err => {
-                stopGlobalProgress(false);
-                showToast("error", `⚠️ ${err.message}`);
-            })
-            .finally(() => {
+            }
+        } catch (err) {
+            stopGlobalProgress(false);
+            showToast("error", `⚠️ ${err.message}`);
+        } finally {
+            btnUniConvert.disabled = false;
+            const sp = btnUniConvert.querySelector('span');
+            if (sp) sp.textContent = i18n('btn_start_conversion');
+            const ic = btnUniConvert.querySelector('i');
+            if (ic) ic.className = "fa-solid fa-wand-magic-sparkles text-xl group-hover:animate-pulse text-gold-light";
+            if (universalSelectedFile && universalSelectedFormatTo) {
                 btnUniConvert.classList.remove("hidden");
-                btnUniConvert.disabled = false;
-                const sp = btnUniConvert.querySelector('span');
-                if (sp) sp.textContent = i18n('btn_convert');
-                const ic = btnUniConvert.querySelector('i');
-                if (ic) ic.className = "fa-solid fa-bolt text-xl text-amber-400";
-            });
+            } else {
+                btnUniConvert.classList.add("hidden");
+            }
+        }
     });
 
     // MAGIC ERASER
@@ -1289,24 +1552,48 @@ document.addEventListener("DOMContentLoaded", () => {
         };
     }
 
+    function getScaledBrushSize() {
+        const rect = magicCanvas.getBoundingClientRect();
+        const ratio = rect.width > 0 ? (magicCanvas.width / rect.width) : 1;
+        return Math.max(1, parseInt(magicBrushSlider.value, 10) * ratio);
+    }
+
     function startDrawing(e) {
         e.preventDefault();
+        if (!magicCtx || !maskCtx) return;
         isDrawing = true;
-        draw(e);
+        const pos = getMousePos(e);
+        const brushSize = getScaledBrushSize();
+        const radius = brushSize / 2;
+
+        // Draw an immediate dot so single clicks/taps mark the canvas cleanly
+        magicCtx.beginPath();
+        magicCtx.fillStyle = "rgba(0, 255, 100, 0.4)";
+        magicCtx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+        magicCtx.fill();
+        magicCtx.beginPath();
+        magicCtx.moveTo(pos.x, pos.y);
+
+        maskCtx.beginPath();
+        maskCtx.fillStyle = "white";
+        maskCtx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+        maskCtx.fill();
+        maskCtx.beginPath();
+        maskCtx.moveTo(pos.x, pos.y);
     }
 
     function stopDrawing() {
         isDrawing = false;
-        magicCtx.beginPath();
-        maskCtx.beginPath();
+        if (magicCtx) magicCtx.beginPath();
+        if (maskCtx) maskCtx.beginPath();
     }
 
     function draw(e) {
-        if (!isDrawing) return;
+        if (!isDrawing || !magicCtx || !maskCtx) return;
         e.preventDefault();
 
         const pos = getMousePos(e);
-        const brushSize = parseInt(magicBrushSlider.value);
+        const brushSize = getScaledBrushSize();
 
         magicCtx.lineWidth = brushSize;
         magicCtx.lineCap = "round";
@@ -1339,6 +1626,7 @@ document.addEventListener("DOMContentLoaded", () => {
         magicCanvas.addEventListener("touchstart", startDrawing, { passive: false });
         magicCanvas.addEventListener("touchmove", draw, { passive: false });
         magicCanvas.addEventListener("touchend", stopDrawing);
+        magicCanvas.addEventListener("touchcancel", stopDrawing);
     }
 
     if (magicBrushSlider) {
@@ -1365,6 +1653,13 @@ document.addEventListener("DOMContentLoaded", () => {
         btnMagicApply.addEventListener("click", () => {
             if (!magicOriginalFile || !maskCanvas) return;
 
+            const resetMagicBtn = () => {
+                btnMagicApply.classList.remove("hidden");
+                btnMagicApply.disabled = false;
+                btnMagicApply.querySelector('span').textContent = i18n('btn_magic_erase');
+                btnMagicApply.querySelector('i').className = "fa-solid fa-wand-magic-sparkles text-xl group-hover:animate-pulse text-gold-light";
+            };
+
             btnMagicApply.disabled = true;
             btnMagicApply.classList.add("hidden");
             btnMagicApply.querySelector('span').textContent = i18n('erasing_ai');
@@ -1373,59 +1668,68 @@ document.addEventListener("DOMContentLoaded", () => {
             const taskId = generateTaskId();
             startGlobalProgress(taskId);
 
-            maskCanvas.toBlob((maskBlob) => {
+            maskCanvas.toBlob(async (maskBlob) => {
+                if (!maskBlob) {
+                    stopGlobalProgress(false);
+                    showToast("error", `⚠️ ${i18n('image_encode_failed')}`);
+                    resetMagicBtn();
+                    return;
+                }
+
                 const fd = new FormData();
                 fd.append("image", magicOriginalFile);
                 fd.append("mask", maskBlob, "mask.png");
 
-                fetch(`${getApiBaseUrl()}/magic-erase`, {
-                    method: "POST",
-                    headers: {
-                        "X-Task-ID": taskId
-                    },
-                    body: fd
-                })
-                    .then(async response => {
-                        if (!response.ok) {
-                            const errData = await response.json().catch(() => ({}));
-                            throw new Error(errData.message || "İşlem başarısız oldu.");
-                        }
-                        return response.blob();
-                    })
-                    .then(blob => {
-                        const url = URL.createObjectURL(blob);
-
-                        const resultObj = new Image();
-                        resultObj.onload = () => {
-                            magicCtx.clearRect(0, 0, magicCanvas.width, magicCanvas.height);
-                            magicCtx.drawImage(resultObj, 0, 0);
-                            bgImageObj = resultObj;
-
-                            maskCtx.fillStyle = "black";
-                            maskCtx.fillRect(0, 0, maskCanvas.width, maskCanvas.height);
-
-                            const sourceName = magicOriginalFile.name.replace(/\.[^.]+$/, "");
-
-                            // Convert Blob to File to allow further user edits
-                            magicOriginalFile = new File([blob], `${sourceName}_erased.png`, { type: blob.type });
-
-                            downloadBlob(blob, `${sourceName}_erased.png`);
-                            stopGlobalProgress(true, i18n('completed'));
-                            showToast("success", i18n('erase_success'));
-                        };
-                        resultObj.src = url;
-
-                    })
-                    .catch(err => {
-                        stopGlobalProgress(false);
-                        showToast("error", `⚠️ ${err.message}`);
-                    })
-                    .finally(() => {
-                        btnMagicApply.classList.remove("hidden");
-                        btnMagicApply.disabled = false;
-                        btnMagicApply.querySelector('span').textContent = i18n('magic_erase_btn');
-                        btnMagicApply.querySelector('i').className = "fa-solid fa-wand-magic-sparkles text-xl group-hover:animate-pulse text-gold-light";
+                let resultObjUrl = null;
+                try {
+                    const response = await fetch(`${getApiBaseUrl()}/magic-erase`, {
+                        method: "POST",
+                        headers: {
+                            "X-Task-ID": taskId
+                        },
+                        body: fd
                     });
+                    if (!response.ok) {
+                        const errMsg = await extractErrorMessage(response, i18n('erase_failed'));
+                        throw new Error(errMsg);
+                    }
+                    const blob = await response.blob();
+                    resultObjUrl = URL.createObjectURL(blob);
+
+                    const resultObj = await new Promise((resolve, reject) => {
+                        const img = new Image();
+                        img.onload = () => resolve(img);
+                        img.onerror = () => reject(new Error(i18n('image_load_failed')));
+                        img.src = resultObjUrl;
+                    });
+                    URL.revokeObjectURL(resultObjUrl);
+                    resultObjUrl = null;
+
+                    magicCtx.clearRect(0, 0, magicCanvas.width, magicCanvas.height);
+                    magicCtx.drawImage(resultObj, 0, 0);
+                    bgImageObj = resultObj;
+
+                    maskCtx.fillStyle = "black";
+                    maskCtx.fillRect(0, 0, maskCanvas.width, maskCanvas.height);
+
+                    const sourceName = magicOriginalFile.name.replace(/\.[^.]+$/, "");
+                    const outName = `${sourceName}_erased.png`;
+
+                    // Convert Blob to File to allow further user edits
+                    magicOriginalFile = new File([blob], outName, { type: blob.type || "image/png" });
+
+                    const saveState = await downloadBlob(blob, outName);
+                    stopGlobalProgress(true, i18n('completed'));
+                    if (saveState !== 'canceled') {
+                        showToast("success", i18n('erase_success'));
+                    }
+                } catch (err) {
+                    if (resultObjUrl) URL.revokeObjectURL(resultObjUrl);
+                    stopGlobalProgress(false);
+                    showToast("error", `⚠️ ${err.message}`);
+                } finally {
+                    resetMagicBtn();
+                }
             }, "image/png");
         });
     }
@@ -1524,7 +1828,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     if (btnUpscaleApply) {
-        btnUpscaleApply.addEventListener("click", () => {
+        btnUpscaleApply.addEventListener("click", async () => {
             if (!upscaleFile) return;
 
             btnUpscaleApply.disabled = true;
@@ -1542,40 +1846,47 @@ document.addEventListener("DOMContentLoaded", () => {
             fd.append("scale", selectedScale);
             fd.append("model_type", selectedModel);
 
-            fetch(`${getApiBaseUrl()}/upscale-image`, {
-                method: "POST",
-                headers: {
-                    "X-Task-ID": taskId
-                },
-                body: fd
-            })
-                .then(async response => {
-                    upscaleProcessing.classList.add("hidden");
-                    if (!response.ok) {
-                        const errData = await response.json().catch(() => ({}));
-                        throw new Error(errData.message || "İşlem başarısız oldu.");
-                    }
-                    return response.blob();
-                })
-                .then(blob => {
-                    const sourceName = upscaleFile.name.replace(/\.[^.]+$/, "");
-                    const ext = upscaleFile.name.split('.').pop() || 'png';
-                    const outName = `${sourceName}_upscaled_${selectedScale}x.${ext}`;
-                    downloadBlob(blob, outName);
-                    stopGlobalProgress(true, i18n('completed'));
-                    showToast("success", `🎉 ${i18n('pixel_upscale_success')} — ${outName}`);
-                })
-                .catch(err => {
-                    stopGlobalProgress(false);
-                    upscaleProcessing.classList.add("hidden");
-                    showToast("error", `⚠️ ${err.message}`);
-                })
-                .finally(() => {
-                    btnUpscaleApply.classList.remove("hidden");
-                    btnUpscaleApply.disabled = false;
-                    btnUpscaleApply.querySelector('span').textContent = i18n('btn_start_upscale');
-                    btnUpscaleApply.querySelector('i').className = "fa-solid fa-wand-magic-sparkles text-xl group-hover:animate-pulse text-gold-light";
+            try {
+                const response = await fetch(`${getApiBaseUrl()}/upscale-image`, {
+                    method: "POST",
+                    headers: {
+                        "X-Task-ID": taskId
+                    },
+                    body: fd
                 });
+                upscaleProcessing.classList.add("hidden");
+                if (!response.ok) {
+                    const errMsg = await extractErrorMessage(response, i18n('action_failed'));
+                    throw new Error(errMsg);
+                }
+                const blob = await response.blob();
+                const sourceName = upscaleFile.name.replace(/\.[^.]+$/, "");
+                const origExt = (upscaleFile.name.split('.').pop() || 'png').toLowerCase();
+                const headerName = parseContentDispositionFilename(response, "");
+                let outExt = "";
+                if (headerName && headerName.includes(".")) {
+                    outExt = headerName.split(".").pop().toLowerCase();
+                } else if (blob.type) {
+                    outExt = mimeToImageExt(blob.type, origExt);
+                } else {
+                    outExt = origExt;
+                }
+                const outName = `${sourceName}_upscaled_${selectedScale}x.${outExt}`;
+                const saveState = await downloadBlob(blob, outName);
+                stopGlobalProgress(true, i18n('completed'));
+                if (saveState !== 'canceled') {
+                    showToast("success", `🎉 ${i18n('pixel_upscale_success')} — ${outName}`);
+                }
+            } catch (err) {
+                stopGlobalProgress(false);
+                upscaleProcessing.classList.add("hidden");
+                showToast("error", `⚠️ ${err.message}`);
+            } finally {
+                btnUpscaleApply.classList.remove("hidden");
+                btnUpscaleApply.disabled = false;
+                btnUpscaleApply.querySelector('span').textContent = i18n('btn_start_upscale');
+                btnUpscaleApply.querySelector('i').className = "fa-solid fa-wand-magic-sparkles text-xl group-hover:animate-pulse text-gold-light";
+            }
         });
     }
 
@@ -1621,11 +1932,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
         bgPanel.classList.remove("hidden");
         previewResult.classList.add("hidden");
+        if (previewResult.src && previewResult.src.startsWith("blob:")) {
+            URL.revokeObjectURL(previewResult.src);
+        }
         previewResult.src = "";
         resultPlaceh.classList.remove("hidden");
         aiProcessing.classList.add("hidden");
         btnRemoveBg.disabled = false;
-        btnRemoveBg.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles"></i><span>${i18n('btn_remove_bg')}</span>`;
+        btnRemoveBg.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles"></i><span>${escapeHtml(i18n('btn_remove_bg'))}</span>`;
     }
 
     btnRemoveBg.addEventListener("click", (e) => {
@@ -1633,6 +1947,16 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!bgFile) return;
         removeBgRequest(bgFile);
     });
+
+    function resetBgProgressUI() {
+        progBg.classList.remove("visible");
+        barBg.style.width = "0%";
+        const pctBg = document.getElementById("percent-bg");
+        if (pctBg) pctBg.textContent = "0%";
+        btnRemoveBg.classList.remove("hidden");
+        btnRemoveBg.disabled = false;
+        btnRemoveBg.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles"></i><span>${escapeHtml(i18n('btn_remove_bg'))}</span>`;
+    }
 
     function removeBgRequest(file) {
         const taskId = generateTaskId();
@@ -1646,7 +1970,7 @@ document.addEventListener("DOMContentLoaded", () => {
         barBg.style.width = "0%";
         btnRemoveBg.disabled = true;
         btnRemoveBg.classList.add("hidden");
-        btnRemoveBg.innerHTML = `<div class="spinner visible" style="width:18px;height:18px;border-width:2px;display:inline-block"></div><span>Processing...</span>`;
+        btnRemoveBg.innerHTML = `<div class="spinner visible" style="width:18px;height:18px;border-width:2px;display:inline-block"></div><span>${escapeHtml(i18n('processing'))}</span>`;
 
         aiProcessing.classList.remove("hidden");
 
@@ -1656,11 +1980,12 @@ document.addEventListener("DOMContentLoaded", () => {
             if (e.lengthComputable) {
                 const percent = Math.round((e.loaded / e.total) * 100);
                 barBg.style.width = percent + "%";
-                document.getElementById("percent-bg").textContent = percent + "%";
+                const pctBg = document.getElementById("percent-bg");
+                if (pctBg) pctBg.textContent = percent + "%";
             }
         });
 
-        xhr.addEventListener("load", () => {
+        xhr.addEventListener("load", async () => {
             barBg.style.width = "100%";
             aiProcessing.classList.add("hidden");
 
@@ -1676,31 +2001,30 @@ document.addEventListener("DOMContentLoaded", () => {
                 resultPlaceh.classList.add("hidden");
 
                 const stem = file.name.replace(/\.[^.]+$/, "");
-                downloadBlob(blob, `${stem}_nobg.png`);
+                const saveState = await downloadBlob(blob, `${stem}_nobg.png`);
 
-                stopGlobalProgress(true, "Arka Plan Başarıyla Kaldırıldı!");
-                showToast("success", `🪄 İşlem Başarılı! Arka plan kaldırıldı.`);
+                stopGlobalProgress(true, i18n('bg_removed_done'));
+                if (saveState !== 'canceled') {
+                    showToast("success", `🪄 ${i18n('bg_removed_done')}`);
+                }
             } else {
                 stopGlobalProgress(false);
                 readBlobError(xhr.response);
             }
-            setTimeout(() => {
-                progBg.classList.remove("visible");
-                barBg.style.width = "0%";
-                document.getElementById("percent-bg").textContent = "0%";
-                btnRemoveBg.classList.remove("hidden");
-                btnRemoveBg.disabled = false;
-                btnRemoveBg.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles"></i><span>${i18n('btn_remove_bg')}</span>`;
-            }, 1500);
+            setTimeout(resetBgProgressUI, 1500);
         });
 
         xhr.addEventListener("error", () => {
             stopGlobalProgress(false);
             aiProcessing.classList.add("hidden");
             showToast("error", `⚠️ ${i18n('server_error')}`);
-            btnRemoveBg.classList.remove("hidden");
-            btnRemoveBg.disabled = false;
-            btnRemoveBg.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles"></i><span>${i18n('btn_remove_bg')}</span>`;
+            resetBgProgressUI();
+        });
+
+        xhr.addEventListener("abort", () => {
+            stopGlobalProgress(false);
+            aiProcessing.classList.add("hidden");
+            resetBgProgressUI();
         });
 
         xhr.open("POST", `${getApiBaseUrl()}/remove-background`);
@@ -1722,6 +2046,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     let currentVideoUrl = "";
     let selectedVideoFormat = "best";
+    let activeDownloadAbortController = null;
 
     function _resolutionIcon(h) {
         if (h >= 2160) return "fa-crown";
@@ -1739,45 +2064,53 @@ document.addEventListener("DOMContentLoaded", () => {
         return `${h}p`;
     }
 
-    function buildVideoFormatChips(resolutions) {
-        videoFormatChips.innerHTML = "";
-
-        const filtered = resolutions.filter(h => h >= 240);
-
-        const bestChip = document.createElement("button");
-        bestChip.className = "format-chip selected";
-        bestChip.dataset.format = "best";
-        bestChip.innerHTML = `<i class="fa-solid fa-crown"></i><span>${i18n('best_quality')}</span>`;
-        bestChip.addEventListener("click", () => {
+    function createFormatChip(formatKey, iconClass, labelText, isSelected = false) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = isSelected ? "format-chip selected" : "format-chip";
+        chip.dataset.format = formatKey;
+        const icon = document.createElement("i");
+        icon.className = `fa-solid ${iconClass}`;
+        const label = document.createElement("span");
+        label.textContent = labelText;
+        chip.append(icon, label);
+        chip.addEventListener("click", () => {
             videoFormatChips.querySelectorAll(".format-chip").forEach(c => c.classList.remove("selected"));
-            bestChip.classList.add("selected");
-            selectedVideoFormat = "best";
+            chip.classList.add("selected");
+            selectedVideoFormat = formatKey;
         });
-        videoFormatChips.appendChild(bestChip);
+        return chip;
+    }
+
+    function setDownloadBtnLoading(text) {
+        const sp = document.createElement("div");
+        sp.className = "spinner visible";
+        sp.style.cssText = "width:18px;height:18px;border-width:2px;display:inline-block";
+        const label = document.createElement("span");
+        label.textContent = text;
+        btnDownloadVideo.replaceChildren(sp, label);
+    }
+
+    function setDownloadBtnIdle() {
+        const icon = document.createElement("i");
+        icon.className = "fa-solid fa-download";
+        const label = document.createElement("span");
+        label.textContent = i18n('btn_start_download');
+        btnDownloadVideo.replaceChildren(icon, label);
+    }
+
+    function buildVideoFormatChips(resolutions) {
+        videoFormatChips.replaceChildren();
+
+        const filtered = (resolutions || []).map(Number).filter(h => Number.isFinite(h) && h >= 240);
+
+        videoFormatChips.appendChild(createFormatChip("best", "fa-crown", i18n('best_quality'), true));
 
         filtered.forEach((h) => {
-            const chip = document.createElement("button");
-            chip.className = "format-chip";
-            chip.dataset.format = String(h);
-            chip.innerHTML = `<i class="fa-solid ${_resolutionIcon(h)}"></i><span>${_resolutionLabel(h)}</span>`;
-            chip.addEventListener("click", () => {
-                videoFormatChips.querySelectorAll(".format-chip").forEach(c => c.classList.remove("selected"));
-                chip.classList.add("selected");
-                selectedVideoFormat = String(h);
-            });
-            videoFormatChips.appendChild(chip);
+            videoFormatChips.appendChild(createFormatChip(String(h), _resolutionIcon(h), _resolutionLabel(h), false));
         });
 
-        const mp3Chip = document.createElement("button");
-        mp3Chip.className = "format-chip";
-        mp3Chip.dataset.format = "mp3";
-        mp3Chip.innerHTML = `<i class="fa-solid fa-music"></i><span>${i18n('only_audio')}</span>`;
-        mp3Chip.addEventListener("click", () => {
-            videoFormatChips.querySelectorAll(".format-chip").forEach(c => c.classList.remove("selected"));
-            mp3Chip.classList.add("selected");
-            selectedVideoFormat = "mp3";
-        });
-        videoFormatChips.appendChild(mp3Chip);
+        videoFormatChips.appendChild(createFormatChip("mp3", "fa-music", i18n('only_audio'), false));
 
         selectedVideoFormat = "best";
     }
@@ -1808,15 +2141,21 @@ document.addEventListener("DOMContentLoaded", () => {
                 body: JSON.stringify({ url }),
             });
 
+            if (!res.ok) {
+                const errMsg = await extractErrorMessage(res, i18n('fetch_error'));
+                showToast("error", `⚠️ ${errMsg}`);
+                return;
+            }
+
             const data = await res.json();
 
             if (!data.success) {
-                showToast("error", `⚠️ ${data.message}`);
+                showToast("error", `⚠️ ${data.message || data.detail || i18n('fetch_error')}`);
                 return;
             }
 
             currentVideoUrl = url;
-            videoThumbnail.src = data.thumbnail || "";
+            videoThumbnail.src = isSafeHttpUrl(data.thumbnail) ? data.thumbnail : "";
             videoDuration.textContent = data.duration || "";
             videoTitle.textContent = data.title || i18n('unknown');
             videoUploader.textContent = data.uploader ? `📺 ${data.uploader}` : "";
@@ -1838,13 +2177,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
     btnDownloadVideo.addEventListener("click", async () => {
         if (!currentVideoUrl) {
-            showToast("error", "⚠️ Önce video bilgilerini getirin.");
+            showToast("error", `⚠️ ${i18n('fetch_info_first')}`);
             return;
         }
 
+        if (activeDownloadAbortController) {
+            activeDownloadAbortController.abort();
+        }
+        activeDownloadAbortController = new AbortController();
+        const signal = activeDownloadAbortController.signal;
+
         btnDownloadVideo.disabled = true;
         btnDownloadVideo.classList.add("hidden");
-        btnDownloadVideo.innerHTML = `<div class="spinner visible" style="width:18px;height:18px;border-width:2px;display:inline-block"></div><span>${i18n('video_starting')}</span>`;
+        setDownloadBtnLoading(i18n('video_starting'));
         downloadLoading.classList.remove("hidden");
         spinner.classList.add("visible");
 
@@ -1857,22 +2202,31 @@ document.addEventListener("DOMContentLoaded", () => {
                     format_id: selectedVideoFormat,
                     title: videoTitle.textContent || "video"
                 }),
+                signal
             });
+
+            if (!startRes.ok) {
+                const errMsg = await extractErrorMessage(startRes, i18n('download_failed'));
+                showToast("error", `⚠️ ${errMsg}`);
+                resetVideoUI();
+                return;
+            }
 
             const startData = await startRes.json();
             if (!startData.success) {
-                showToast("error", `⚠️ ${startData.message || i18n('download_failed')}`);
+                showToast("error", `⚠️ ${startData.message || startData.detail || i18n('download_failed')}`);
                 resetVideoUI();
                 return;
             }
 
             const taskId = startData.task_id;
-            btnDownloadVideo.innerHTML = `<div class="spinner visible" style="width:18px;height:18px;border-width:2px;display:inline-block"></div><span>${i18n('video_downloading')} 0%</span>`;
+            setDownloadBtnLoading(`${i18n('video_downloading')} 0%`);
 
-            const downloadResult = await pollDownloadStatus(taskId);
+            const downloadResult = await pollDownloadStatus(taskId, signal);
+            if (signal.aborted) return;
 
             if (downloadResult.status === "done") {
-                btnDownloadVideo.innerHTML = `<div class="spinner visible" style="width:18px;height:18px;border-width:2px;display:inline-block"></div><span>${i18n('video_save_as')}</span>`;
+                setDownloadBtnLoading(i18n('video_save_as'));
 
                 let savedViaNative = false;
                 if (IS_HOST_PAGE) {
@@ -1914,30 +2268,49 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
         } catch (err) {
+            if (err && err.name === "AbortError") return;
             showToast("error", `⚠️ ${i18n('server_error')}`);
         } finally {
             resetVideoUI();
         }
     });
 
-    async function pollDownloadStatus(taskId) {
+    async function pollDownloadStatus(taskId, signal) {
         const loadingText = downloadLoading.querySelector("p.text-sm");
+        let consecutiveErrors = 0;
+        const maxErrors = 5;
 
-        while (true) {
-            await new Promise(r => setTimeout(r, 800));
+        while (!signal || !signal.aborted) {
+            await new Promise((resolve) => {
+                const timer = setTimeout(resolve, 800);
+                if (signal) {
+                    signal.addEventListener("abort", () => {
+                        clearTimeout(timer);
+                        resolve();
+                    }, { once: true });
+                }
+            });
+            if (signal && signal.aborted) {
+                return { status: "canceled" };
+            }
 
             try {
-                const res = await fetch(`${getApiBaseUrl()}/download-status/${taskId}`);
+                const res = await fetch(`${getApiBaseUrl()}/download-status/${taskId}`, { signal });
+                if (!res.ok) {
+                    const errMsg = await extractErrorMessage(res, i18n('download_failed'));
+                    return { status: "error", error: errMsg };
+                }
                 const data = await res.json();
+                consecutiveErrors = 0;
 
                 if (!data.success) {
-                    return { status: "error", error: data.message };
+                    return { status: "error", error: data.message || data.detail || i18n('download_failed') };
                 }
 
                 const pct = data.progress || 0;
                 const speedInfo = data.speed ? ` · ${data.speed}` : "";
 
-                btnDownloadVideo.innerHTML = `<div class="spinner visible" style="width:18px;height:18px;border-width:2px;display:inline-block"></div><span>${i18n('video_downloading')} ${pct}%${speedInfo}</span>`;
+                setDownloadBtnLoading(`${i18n('video_downloading')} ${pct}%${speedInfo}`);
 
                 if (loadingText) {
                     if (pct >= 97) {
@@ -1954,15 +2327,22 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
 
             } catch (e) {
-                return { status: "error", error: i18n('server_error') };
+                if (e && e.name === "AbortError") {
+                    return { status: "canceled" };
+                }
+                consecutiveErrors += 1;
+                if (consecutiveErrors >= maxErrors) {
+                    return { status: "error", error: i18n('server_error') };
+                }
             }
         }
+        return { status: "canceled" };
     }
 
     function resetVideoUI() {
         btnDownloadVideo.classList.remove("hidden");
         btnDownloadVideo.disabled = false;
-        btnDownloadVideo.innerHTML = `<i class="fa-solid fa-download"></i><span>${i18n('btn_start_download')}</span>`;
+        setDownloadBtnIdle();
         downloadLoading.classList.add("hidden");
         spinner.classList.remove("visible");
     }
@@ -2116,7 +2496,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    function processVaultRequest(endpoint) {
+    async function processVaultRequest(endpoint) {
         if (vaultFiles.length === 0) return;
         const pwd = vaultPassword.value.trim();
         if (!pwd) {
@@ -2131,7 +2511,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (btnVaultEncrypt) btnVaultEncrypt.classList.add("hidden");
         if (btnVaultDecrypt) btnVaultDecrypt.classList.add("hidden");
         btn.disabled = true;
-        btn.innerHTML = `<div class="spinner visible" style="width:18px;height:18px;border-width:2px;display:inline-block"></div><span>İşleniyor…</span>`;
+        btn.innerHTML = `<div class="spinner visible" style="width:18px;height:18px;border-width:2px;display:inline-block"></div><span>${escapeHtml(i18n('processing'))}</span>`;
 
         const taskId = generateTaskId();
         startGlobalProgress(taskId);
@@ -2150,63 +2530,65 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         fd.append("password", pwd);
 
-        fetch(`${getApiBaseUrl()}${endpoint}`, {
-            method: "POST",
-            headers: {
-                "X-Task-ID": taskId
-            },
-            body: fd
-        })
-            .then(async response => {
-                if (!response.ok) {
-                    if (response.status === 400 && !isEncrypt) {
-                        throw new Error(i18n('wrong_password'));
-                    }
-                    const errData = await response.json().catch(() => ({}));
-                    throw new Error(errData.detail || errData.message || "İşlem başarısız oldu.");
+        try {
+            const response = await fetch(`${getApiBaseUrl()}${endpoint}`, {
+                method: "POST",
+                headers: {
+                    "X-Task-ID": taskId
+                },
+                body: fd
+            });
+            if (!response.ok) {
+                if (response.status === 400 && !isEncrypt) {
+                    throw new Error(i18n('wrong_password'));
                 }
-                return response.blob();
-            })
-            .then(blob => {
-                let outName = "";
-                if (isEncrypt) {
-                    if (vaultFiles.length === 1 && vaultMode === "file") {
-                        outName = `${vaultFiles[0].name}.enc`;
-                    } else {
-                        outName = "kasa_arsivi.zip.enc";
-                    }
+                const errMsg = await extractErrorMessage(response, i18n('vault_action_failed'));
+                throw new Error(errMsg);
+            }
+            const blob = await response.blob();
+            let fallbackName = "";
+            if (isEncrypt) {
+                if (vaultFiles.length === 1) {
+                    fallbackName = `${vaultFiles[0].name}.enc`;
                 } else {
-                    outName = vaultFiles[0].name;
-                    if (outName.endsWith(".enc")) {
-                        outName = outName.slice(0, -4);
-                    } else {
-                        outName = `decrypted_${outName}`;
-                    }
+                    fallbackName = "vault_archive.zip.enc";
                 }
+            } else {
+                fallbackName = vaultFiles[0].name;
+                if (fallbackName.toLowerCase().endsWith(".enc")) {
+                    fallbackName = fallbackName.slice(0, -4);
+                } else {
+                    fallbackName = `decrypted_${fallbackName}`;
+                }
+            }
+            const outName = parseContentDispositionFilename(response, fallbackName);
 
-                downloadBlob(blob, outName);
-                stopGlobalProgress(true, isEncrypt ? i18n('encrypt_success') : i18n('decrypt_success'));
+            const saveState = await downloadBlob(blob, outName);
+            stopGlobalProgress(true, isEncrypt ? i18n('encrypt_success') : i18n('decrypt_success'));
+            if (saveState !== 'canceled') {
                 showToast("success", `🎉 ${i18n('completed')} — ${outName}`);
-
                 if (btnVaultClear) {
                     btnVaultClear.click();
                 }
-            })
-            .catch(err => {
-                stopGlobalProgress(false);
-                showToast("error", `⚠️ Hata: ${err.message}`);
-            })
-            .finally(() => {
-                if (btnVaultEncrypt) {
-                    btnVaultEncrypt.classList.remove("hidden");
-                    btnVaultEncrypt.disabled = false;
-                }
-                if (btnVaultDecrypt) {
+            }
+        } catch (err) {
+            stopGlobalProgress(false);
+            showToast("error", `⚠️ ${err.message}`);
+        } finally {
+            if (btnVaultEncrypt) {
+                btnVaultEncrypt.classList.remove("hidden");
+                btnVaultEncrypt.disabled = false;
+            }
+            if (btnVaultDecrypt) {
+                btnVaultDecrypt.disabled = false;
+                if (vaultMode === "file") {
                     btnVaultDecrypt.classList.remove("hidden");
-                    btnVaultDecrypt.disabled = false;
+                } else {
+                    btnVaultDecrypt.classList.add("hidden");
                 }
-                btn.innerHTML = originalContent;
-            });
+            }
+            btn.innerHTML = originalContent;
+        }
     }
 
     if (btnVaultEncrypt) {
@@ -2260,11 +2642,10 @@ document.addEventListener("DOMContentLoaded", () => {
             });
             window.GToolboxAndroid.saveFile(filename, blob.type || 'application/octet-stream',
                 String(dataUrl).split(',', 2)[1] || '');
-            return;
+            return 'saved';
         }
 
-        // 1. Yerel PC modunda (Masaüstü uygulaması veya yerel sunucu)
-        // Kullanıcıya Windows'un gerçek "Farklı Kaydet" penceresini açtır
+        // 1. Local PC host mode: open native "Save As" dialog
         if (IS_HOST_PAGE) {
             try {
                 const fd = new FormData();
@@ -2278,11 +2659,11 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (res.ok) {
                     const data = await res.json();
                     if (data.success && data.saved_path) {
-                        showToast("success", `💾 Dosya kaydedildi: ${data.saved_path}`);
-                        return;
+                        showToast("success", `💾 ${i18n('file_saved_prefix')} ${data.saved_path}`);
+                        return 'saved';
                     } else if (data.canceled) {
-                        showToast("info", "Kaydetme işlemi iptal edildi.");
-                        return;
+                        showToast("info", i18n('file_save_canceled'));
+                        return 'canceled';
                     }
                 }
             } catch (err) {
@@ -2290,7 +2671,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         }
 
-        // 2. Modern Tarayıcı "Farklı Kaydet" Penceresi (File System Access API)
+        // 2. Modern Browser File System Access API
         if (window.showSaveFilePicker) {
             try {
                 const ext = filename.split('.').pop() || '';
@@ -2298,24 +2679,24 @@ document.addEventListener("DOMContentLoaded", () => {
                 const handle = await window.showSaveFilePicker({
                     suggestedName: filename,
                     types: [{
-                        description: `${ext.toUpperCase()} Dosyası`,
+                        description: `${ext.toUpperCase()} File`,
                         accept: { [mimeType]: [`.${ext}`] }
                     }]
                 });
                 const writable = await handle.createWritable();
                 await writable.write(blob);
                 await writable.close();
-                showToast("success", `💾 Dosya kaydedildi: ${handle.name}`);
-                return;
+                showToast("success", `💾 ${i18n('file_saved_prefix')} ${handle.name}`);
+                return 'saved';
             } catch (err) {
                 if (err.name === 'AbortError') {
-                    showToast("info", "Kaydetme iptal edildi.");
-                    return;
+                    showToast("info", i18n('file_save_canceled'));
+                    return 'canceled';
                 }
             }
         }
 
-        // 3. Klasik Tarayıcı İndirme Bağlantısı Fallback
+        // 3. Classic browser download link fallback
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
@@ -2324,6 +2705,7 @@ document.addEventListener("DOMContentLoaded", () => {
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return 'downloaded';
     }
 
     function readBlobError(blob) {
@@ -2331,7 +2713,7 @@ document.addEventListener("DOMContentLoaded", () => {
         reader.onload = () => {
             try {
                 const err = JSON.parse(reader.result);
-                showToast("error", `⚠️ ${err.detail || err.message || err.error || i18n('vault_action_failed')}`);
+                showToast("error", `⚠️ ${err.message || err.detail || err.error || i18n('vault_action_failed')}`);
             } catch {
                 showToast("error", `⚠️ ${i18n('vault_action_failed')}`);
             }
@@ -2341,7 +2723,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     window.showToast = function (type, message, title = "") {
         const toast = document.createElement("div");
-        toast.className = `toast toast-${type}`;
+        toast.className = `toast ${type}`;
 
         const typeIcons = {
             success: "fa-circle-check",
@@ -2354,14 +2736,14 @@ document.addEventListener("DOMContentLoaded", () => {
             success: i18n('toast_success'),
             error: i18n('toast_error'),
             info: i18n('toast_info'),
-            warning: i18n('toast_info')
+            warning: i18n('toast_warning')
         };
 
-        const displayTitle = title || typeTitles[type];
+        const displayTitle = title || typeTitles[type] || i18n('toast_info');
 
         // Messages often carry server/file-name text: build with textContent, never innerHTML.
         const icon = document.createElement("i");
-        icon.className = `fa-solid ${typeIcons[type] || typeIcons.info} text-xl`;
+        icon.className = `fa-solid ${typeIcons[type] || typeIcons.info} toast-icon text-xl`;
         const body = document.createElement("div");
         body.className = "flex-1";
         const titleEl = document.createElement("p");
@@ -2407,20 +2789,24 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                 });
 
+                if (!response.ok) {
+                    const errMsg = await extractErrorMessage(response, i18n('update_failed'));
+                    stopGlobalProgress(false);
+                    showToast("error", `⚠️ ${errMsg}`);
+                    return;
+                }
+
                 const data = await response.json();
+                stopGlobalProgress(true, i18n('completed'));
 
-                stopGlobalProgress(response.ok, response.ok ? "Success" : "Error");
-
-                if (response.ok && data.status === "up_to_date") {
+                if (data.status === "up_to_date") {
                     showToast("info", `✅ ${data.message}`);
-                } else if (response.ok) {
-                    updateModal.classList.remove("hidden");
                 } else {
-                    showToast("error", `⚠️ ${data.message || 'Update failed'}`);
+                    updateModal.classList.remove("hidden");
                 }
             } catch (err) {
                 stopGlobalProgress(false);
-                showToast("error", `⚠️ Connection error: ${err.message}`);
+                showToast("error", `⚠️ ${i18n('server_error')}: ${err.message}`);
             } finally {
                 btnSyncUpdate.disabled = false;
                 btnSyncUpdate.classList.remove("opacity-50");
@@ -2443,25 +2829,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const stemBtns = document.querySelectorAll(".separator-stem-btn");
 
     if (dropSep && inputSep) {
-        dropSep.addEventListener("click", (e) => {
-            if (e.target !== btnSepClear && !btnSepClear.contains(e.target)) {
-                inputSep.click();
-            }
-        });
+        const handleSepFile = (file) => {
+            separatorFile = file;
+            nameSep.textContent = separatorFile.name;
+            sizeSep.textContent = formatBytes(separatorFile.size);
+            infoSep.classList.remove("hidden");
+            infoSep.classList.add("visible");
+        };
 
-        inputSep.addEventListener("change", (e) => {
-            if (e.target.files.length) {
-                separatorFile = e.target.files[0];
-                nameSep.textContent = separatorFile.name;
-                sizeSep.textContent = formatBytes(separatorFile.size);
-                infoSep.classList.remove("hidden");
-            }
+        setupDropZone(dropSep, inputSep, handleSepFile, (e) => {
+            return e.target === btnSepClear || btnSepClear?.contains(e.target);
         });
 
         btnSepClear.addEventListener("click", (e) => {
             e.stopPropagation();
             separatorFile = null;
             inputSep.value = "";
+            infoSep.classList.remove("visible");
             infoSep.classList.add("hidden");
         });
 
@@ -2498,14 +2882,16 @@ document.addEventListener("DOMContentLoaded", () => {
                     body: fd
                 });
                 if (!resp.ok) {
-                    const err = await resp.json().catch(() => ({}));
-                    throw new Error(err.message || "Ayrıştırma başarısız oldu.");
+                    const errMsg = await extractErrorMessage(resp, i18n('stems_failed'));
+                    throw new Error(errMsg);
                 }
                 const blob = await resp.blob();
-                const outName = `${separatorFile.name.replace(/\.[^.]+$/, "")}_stems.zip`;
-                downloadBlob(blob, outName);
-                stopGlobalProgress(true, "Ayrıştırma Tamamlandı!");
-                showToast("success", `🎵 Ayrıştırılmış parçalar indirildi: ${outName}`);
+                const outName = parseContentDispositionFilename(resp, `${separatorFile.name.replace(/\.[^.]+$/, "")}_stems.zip`);
+                const saveState = await downloadBlob(blob, outName);
+                stopGlobalProgress(true, i18n('stems_done'));
+                if (saveState !== 'canceled') {
+                    showToast("success", `🎵 ${i18n('stems_downloaded')} ${outName}`);
+                }
             } catch (err) {
                 stopGlobalProgress(false);
                 showToast("error", `⚠️ ${err.message}`);
@@ -2534,25 +2920,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnCopyTrans = document.getElementById("btn-copy-transcript");
 
     if (dropTrans && inputTrans) {
-        dropTrans.addEventListener("click", (e) => {
-            if (e.target !== btnTransClear && !btnTransClear.contains(e.target)) {
-                inputTrans.click();
-            }
-        });
+        const handleTransFile = (file) => {
+            transcriberFile = file;
+            nameTrans.textContent = transcriberFile.name;
+            sizeTrans.textContent = formatBytes(transcriberFile.size);
+            infoTrans.classList.remove("hidden");
+            infoTrans.classList.add("visible");
+        };
 
-        inputTrans.addEventListener("change", (e) => {
-            if (e.target.files.length) {
-                transcriberFile = e.target.files[0];
-                nameTrans.textContent = transcriberFile.name;
-                sizeTrans.textContent = formatBytes(transcriberFile.size);
-                infoTrans.classList.remove("hidden");
-            }
+        setupDropZone(dropTrans, inputTrans, handleTransFile, (e) => {
+            return e.target === btnTransClear || btnTransClear?.contains(e.target);
         });
 
         btnTransClear.addEventListener("click", (e) => {
             e.stopPropagation();
             transcriberFile = null;
             inputTrans.value = "";
+            infoTrans.classList.remove("visible");
             infoTrans.classList.add("hidden");
             transResultBox.classList.add("hidden");
         });
@@ -2591,11 +2975,12 @@ document.addEventListener("DOMContentLoaded", () => {
                     body: fd
                 });
                 if (!resp.ok) {
-                    const err = await resp.json().catch(() => ({}));
-                    throw new Error(err.message || "Transkripsiyon başarısız oldu.");
+                    const errMsg = await extractErrorMessage(resp, i18n('transcribe_failed'));
+                    throw new Error(errMsg);
                 }
 
                 const contentType = resp.headers.get("content-type") || "";
+                let saveState = 'saved';
                 if (contentType.includes("application/json")) {
                     const data = await resp.json();
                     transPreview.value = data.full_text || JSON.stringify(data, null, 2);
@@ -2603,14 +2988,17 @@ document.addEventListener("DOMContentLoaded", () => {
                 } else {
                     const blob = await resp.blob();
                     const text = await blob.text();
-                    transPreview.value = text.substring(0, 1500) + (text.length > 1500 ? "\n... (tamamı indirildi)" : "");
+                    transPreview.value = text.substring(0, 1500) + (text.length > 1500 ? `\n${i18n('transcribe_more_downloaded')}` : "");
                     transResultBox.classList.remove("hidden");
                     const ext = ["srt", "vtt"].includes(transFormat.value) ? transFormat.value : "txt";
-                    downloadBlob(blob, `${transcriberFile.name.replace(/\.[^.]+$/, "")}_transcript.${ext}`);
+                    const outName = parseContentDispositionFilename(resp, `${transcriberFile.name.replace(/\.[^.]+$/, "")}_transcript.${ext}`);
+                    saveState = await downloadBlob(blob, outName);
                 }
 
-                stopGlobalProgress(true, "Transkripsiyon Tamamlandı!");
-                showToast("success", "🎙️ Transkript başarıyla oluşturuldu.");
+                stopGlobalProgress(true, i18n('transcribe_done'));
+                if (saveState !== 'canceled') {
+                    showToast("success", `🎙️ ${i18n('transcribe_success')}`);
+                }
             } catch (err) {
                 stopGlobalProgress(false);
                 showToast("error", `⚠️ ${err.message}`);
@@ -2637,25 +3025,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const metaTagsList = document.getElementById("metadata-tags-list");
 
     if (dropMeta && inputMeta) {
-        dropMeta.addEventListener("click", (e) => {
-            if (e.target !== btnMetaClear && !btnMetaClear.contains(e.target)) {
-                inputMeta.click();
-            }
-        });
+        const handleMetaFile = (file) => {
+            metaFile = file;
+            nameMeta.textContent = metaFile.name;
+            sizeMeta.textContent = formatBytes(metaFile.size);
+            infoMeta.classList.remove("hidden");
+            infoMeta.classList.add("visible");
+        };
 
-        inputMeta.addEventListener("change", (e) => {
-            if (e.target.files.length) {
-                metaFile = e.target.files[0];
-                nameMeta.textContent = metaFile.name;
-                sizeMeta.textContent = formatBytes(metaFile.size);
-                infoMeta.classList.remove("hidden");
-            }
+        setupDropZone(dropMeta, inputMeta, handleMetaFile, (e) => {
+            return e.target === btnMetaClear || btnMetaClear?.contains(e.target);
         });
 
         btnMetaClear.addEventListener("click", (e) => {
             e.stopPropagation();
             metaFile = null;
             inputMeta.value = "";
+            infoMeta.classList.remove("visible");
             infoMeta.classList.add("hidden");
             metaReportBox.classList.add("hidden");
         });
@@ -2672,13 +3058,19 @@ document.addEventListener("DOMContentLoaded", () => {
             try {
                 const apiBase = getApiBaseUrl();
                 const resp = await fetch(`${apiBase}/view-metadata`, { method: "POST", body: fd });
+                if (!resp.ok) {
+                    const errMsg = await extractErrorMessage(resp, i18n('meta_read_failed'));
+                    throw new Error(errMsg);
+                }
                 const data = await resp.json();
-                if (!resp.ok) throw new Error(data.error || "Etiketler okunamadı.");
 
-                metaTagsList.innerHTML = "";
+                metaTagsList.replaceChildren();
                 const entries = Object.entries(data.tags || {});
                 if (entries.length === 0) {
-                    metaTagsList.innerHTML = '<p class="text-green-400">✅ Bu görselde gizli EXIF/GPS etiketi bulunamadı. Görsel zaten temiz!</p>';
+                    const cleanMsg = document.createElement("p");
+                    cleanMsg.className = "text-green-400";
+                    cleanMsg.textContent = `✅ ${i18n('no_exif_found')}`;
+                    metaTagsList.appendChild(cleanMsg);
                 } else {
                     entries.forEach(([k, v]) => {
                         const item = document.createElement("div");
@@ -2696,7 +3088,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     });
                 }
                 metaReportBox.classList.remove("hidden");
-                showToast("info", `🔍 ${data.tag_count} adet metaveri etiketi tarandı.`);
+                showToast("info", `🔍 ${data.tag_count} ${i18n('meta_scanned')}`);
             } catch (err) {
                 showToast("error", `⚠️ ${err.message}`);
             } finally {
@@ -2717,22 +3109,40 @@ document.addEventListener("DOMContentLoaded", () => {
             try {
                 // Client-side instant offline stripping in Local Mode
                 if (currentMode === 'local') {
-                    const img = new Image();
-                    const objUrl = URL.createObjectURL(metaFile);
-                    img.onload = () => {
-                        const canvas = document.createElement('canvas');
-                        canvas.width = img.naturalWidth;
-                        canvas.height = img.naturalHeight;
-                        const ctx = canvas.getContext('2d');
-                        ctx.drawImage(img, 0, 0);
-                        canvas.toBlob((blob) => {
-                            URL.revokeObjectURL(objUrl);
-                            const outName = `clean_${metaFile.name}`;
-                            downloadBlob(blob, outName);
-                            showToast("success", `🛡️ [Yerel Cihaz] Metaveriler tarayıcıda temizlendi: ${outName}`);
-                        }, metaFile.type || 'image/png');
-                    };
-                    img.src = objUrl;
+                    const fileToStrip = metaFile;
+                    const objUrl = URL.createObjectURL(fileToStrip);
+                    try {
+                        const blob = await new Promise((resolve, reject) => {
+                            const img = new Image();
+                            img.onload = () => {
+                                try {
+                                    const canvas = document.createElement('canvas');
+                                    canvas.width = img.naturalWidth;
+                                    canvas.height = img.naturalHeight;
+                                    const ctx = canvas.getContext('2d');
+                                    ctx.drawImage(img, 0, 0);
+                                    canvas.toBlob((outBlob) => {
+                                        if (!outBlob) {
+                                            reject(new Error(i18n('image_encode_failed')));
+                                            return;
+                                        }
+                                        resolve(outBlob);
+                                    }, fileToStrip.type || 'image/png');
+                                } catch (err) {
+                                    reject(err);
+                                }
+                            };
+                            img.onerror = () => reject(new Error(i18n('image_load_failed')));
+                            img.src = objUrl;
+                        });
+                        const outName = `clean_${fileToStrip.name}`;
+                        const saveState = await downloadBlob(blob, outName);
+                        if (saveState !== 'canceled') {
+                            showToast("success", `🛡️ ${i18n('meta_stripped_local')} ${outName}`);
+                        }
+                    } finally {
+                        URL.revokeObjectURL(objUrl);
+                    }
                     return;
                 }
 
@@ -2740,11 +3150,16 @@ document.addEventListener("DOMContentLoaded", () => {
                 fd.append("file", metaFile);
                 const apiBase = getApiBaseUrl();
                 const resp = await fetch(`${apiBase}/strip-metadata`, { method: "POST", body: fd });
-                if (!resp.ok) throw new Error("Metaveri temizleme başarısız oldu.");
+                if (!resp.ok) {
+                    const errMsg = await extractErrorMessage(resp, i18n('meta_strip_failed'));
+                    throw new Error(errMsg);
+                }
                 const blob = await resp.blob();
-                const outName = `clean_${metaFile.name}`;
-                downloadBlob(blob, outName);
-                showToast("success", `🛡️ Metaveriler silindi ve temiz görsel indirildi: ${outName}`);
+                const outName = parseContentDispositionFilename(resp, `clean_${metaFile.name}`);
+                const saveState = await downloadBlob(blob, outName);
+                if (saveState !== 'canceled') {
+                    showToast("success", `🛡️ ${i18n('meta_stripped')} ${outName}`);
+                }
             } catch (err) {
                 showToast("error", `⚠️ ${err.message}`);
             } finally {
@@ -2773,25 +3188,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const animWidth = document.getElementById("anim-width");
 
     if (dropAnim && inputAnim) {
-        dropAnim.addEventListener("click", (e) => {
-            if (e.target !== btnAnimClear && !btnAnimClear.contains(e.target)) {
-                inputAnim.click();
-            }
-        });
+        const handleAnimFile = (file) => {
+            animFile = file;
+            nameAnim.textContent = animFile.name;
+            sizeAnim.textContent = formatBytes(animFile.size);
+            infoAnim.classList.remove("hidden");
+            infoAnim.classList.add("visible");
+        };
 
-        inputAnim.addEventListener("change", (e) => {
-            if (e.target.files.length) {
-                animFile = e.target.files[0];
-                nameAnim.textContent = animFile.name;
-                sizeAnim.textContent = formatBytes(animFile.size);
-                infoAnim.classList.remove("hidden");
-            }
+        setupDropZone(dropAnim, inputAnim, handleAnimFile, (e) => {
+            return e.target === btnAnimClear || btnAnimClear?.contains(e.target);
         });
 
         btnAnimClear.addEventListener("click", (e) => {
             e.stopPropagation();
             animFile = null;
             inputAnim.value = "";
+            infoAnim.classList.remove("visible");
             infoAnim.classList.add("hidden");
         });
 
@@ -2833,14 +3246,16 @@ document.addEventListener("DOMContentLoaded", () => {
                     body: fd
                 });
                 if (!resp.ok) {
-                    const err = await resp.json().catch(() => ({}));
-                    throw new Error(err.message || "Animasyon oluşturma başarısız oldu.");
+                    const errMsg = await extractErrorMessage(resp, i18n('anim_failed'));
+                    throw new Error(errMsg);
                 }
                 const blob = await resp.blob();
-                const outName = `${animFile.name.replace(/\.[^.]+$/, "")}_anim.${selectedAnimFormat}`;
-                downloadBlob(blob, outName);
-                stopGlobalProgress(true, "Animasyon Başarıyla Üretildi!");
-                showToast("success", `🎞️ Animasyon indirildi: ${outName}`);
+                const outName = parseContentDispositionFilename(resp, `${animFile.name.replace(/\.[^.]+$/, "")}_anim.${selectedAnimFormat}`);
+                const saveState = await downloadBlob(blob, outName);
+                stopGlobalProgress(true, i18n('anim_done'));
+                if (saveState !== 'canceled') {
+                    showToast("success", `🎞️ ${i18n('anim_downloaded')} ${outName}`);
+                }
             } catch (err) {
                 stopGlobalProgress(false);
                 showToast("error", `⚠️ ${err.message}`);
@@ -2876,6 +3291,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnSubApply = document.getElementById("btn-subtitles-apply");
 
     if (dropSubVideo && inputSubVideo) {
+        const handleSubVideoFile = (file) => {
+            subVideoFile = file;
+            if (nameSubVideo) nameSubVideo.textContent = subVideoFile.name;
+            if (sizeSubVideo) sizeSubVideo.textContent = formatBytes(subVideoFile.size);
+            if (infoSubVideo) {
+                infoSubVideo.classList.remove("hidden");
+                infoSubVideo.classList.add("visible");
+            }
+        };
         dropSubVideo.addEventListener("click", (e) => {
             if (e.target !== btnSubVideoClear && !btnSubVideoClear?.contains(e.target)) {
                 inputSubVideo.click();
@@ -2883,17 +3307,17 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         inputSubVideo.addEventListener("change", () => {
             if (inputSubVideo.files && inputSubVideo.files[0]) {
-                subVideoFile = inputSubVideo.files[0];
-                if (nameSubVideo) nameSubVideo.textContent = subVideoFile.name;
-                if (sizeSubVideo) sizeSubVideo.textContent = formatBytes(subVideoFile.size);
-                if (infoSubVideo) infoSubVideo.classList.remove("hidden");
+                handleSubVideoFile(inputSubVideo.files[0]);
             }
         });
         btnSubVideoClear?.addEventListener("click", (e) => {
             e.stopPropagation();
             subVideoFile = null;
             inputSubVideo.value = "";
-            if (infoSubVideo) infoSubVideo.classList.add("hidden");
+            if (infoSubVideo) {
+                infoSubVideo.classList.remove("visible");
+                infoSubVideo.classList.add("hidden");
+            }
         });
         ['dragenter', 'dragover'].forEach(eventName => {
             dropSubVideo.addEventListener(eventName, (e) => { e.preventDefault(); dropSubVideo.classList.add('border-indigo-500'); });
@@ -2904,15 +3328,21 @@ document.addEventListener("DOMContentLoaded", () => {
         dropSubVideo.addEventListener('drop', (e) => {
             const dt = e.dataTransfer;
             if (dt && dt.files && dt.files[0]) {
-                subVideoFile = dt.files[0];
-                if (nameSubVideo) nameSubVideo.textContent = subVideoFile.name;
-                if (sizeSubVideo) sizeSubVideo.textContent = formatBytes(subVideoFile.size);
-                if (infoSubVideo) infoSubVideo.classList.remove("hidden");
+                handleSubVideoFile(dt.files[0]);
             }
         });
     }
 
     if (dropSubSub && inputSubSub) {
+        const handleSubSrtFile = (file) => {
+            subSrtFile = file;
+            if (nameSubSub) nameSubSub.textContent = subSrtFile.name;
+            if (sizeSubSub) sizeSubSub.textContent = formatBytes(subSrtFile.size);
+            if (infoSubSub) {
+                infoSubSub.classList.remove("hidden");
+                infoSubSub.classList.add("visible");
+            }
+        };
         dropSubSub.addEventListener("click", (e) => {
             if (e.target !== btnSubSubClear && !btnSubSubClear?.contains(e.target)) {
                 inputSubSub.click();
@@ -2920,17 +3350,17 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         inputSubSub.addEventListener("change", () => {
             if (inputSubSub.files && inputSubSub.files[0]) {
-                subSrtFile = inputSubSub.files[0];
-                if (nameSubSub) nameSubSub.textContent = subSrtFile.name;
-                if (sizeSubSub) sizeSubSub.textContent = formatBytes(subSrtFile.size);
-                if (infoSubSub) infoSubSub.classList.remove("hidden");
+                handleSubSrtFile(inputSubSub.files[0]);
             }
         });
         btnSubSubClear?.addEventListener("click", (e) => {
             e.stopPropagation();
             subSrtFile = null;
             inputSubSub.value = "";
-            if (infoSubSub) infoSubSub.classList.add("hidden");
+            if (infoSubSub) {
+                infoSubSub.classList.remove("visible");
+                infoSubSub.classList.add("hidden");
+            }
         });
         ['dragenter', 'dragover'].forEach(eventName => {
             dropSubSub.addEventListener(eventName, (e) => { e.preventDefault(); dropSubSub.classList.add('border-indigo-500'); });
@@ -2941,10 +3371,7 @@ document.addEventListener("DOMContentLoaded", () => {
         dropSubSub.addEventListener('drop', (e) => {
             const dt = e.dataTransfer;
             if (dt && dt.files && dt.files[0]) {
-                subSrtFile = dt.files[0];
-                if (nameSubSub) nameSubSub.textContent = subSrtFile.name;
-                if (sizeSubSub) sizeSubSub.textContent = formatBytes(subSrtFile.size);
-                if (infoSubSub) infoSubSub.classList.remove("hidden");
+                handleSubSrtFile(dt.files[0]);
             }
         });
     }
@@ -2969,7 +3396,7 @@ document.addEventListener("DOMContentLoaded", () => {
             fd.append("video", subVideoFile);
             fd.append("subtitle", subSrtFile);
             fd.append("font_size", selectSubFontSize ? selectSubFontSize.value : "24");
-            fd.append("font_color", selectSubFontColor ? selectSubFontColor.value : "&H00FFFFFF");
+            fd.append("font_color", selectSubFontColor ? selectSubFontColor.value : "white");
 
             try {
                 const apiBase = getApiBaseUrl();
@@ -2979,14 +3406,16 @@ document.addEventListener("DOMContentLoaded", () => {
                     body: fd
                 });
                 if (!resp.ok) {
-                    const err = await resp.json().catch(() => ({}));
-                    throw new Error(err.message || "Altyazı gömme işlemi başarısız oldu.");
+                    const errMsg = await extractErrorMessage(resp, i18n('sub_failed'));
+                    throw new Error(errMsg);
                 }
                 const blob = await resp.blob();
-                const outName = `${subVideoFile.name.replace(/\.[^.]+$/, "")}_subtitled.mp4`;
-                downloadBlob(blob, outName);
-                stopGlobalProgress(true, "Altyazı Başarıyla Gömdü!");
-                showToast("success", `🎬 Altyazılı video indirildi: ${outName}`);
+                const outName = parseContentDispositionFilename(resp, `${subVideoFile.name.replace(/\.[^.]+$/, "")}_subtitled.mp4`);
+                const saveState = await downloadBlob(blob, outName);
+                stopGlobalProgress(true, i18n('sub_done'));
+                if (saveState !== 'canceled') {
+                    showToast("success", `🎬 ${i18n('sub_downloaded')} ${outName}`);
+                }
             } catch (err) {
                 stopGlobalProgress(false);
                 showToast("error", `⚠️ ${err.message}`);
@@ -3030,18 +3459,24 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function renderPdfMergeList() {
         if (!listPdfMerge) return;
+        listPdfMerge.replaceChildren();
         if (pdfMergeFiles.length === 0) {
             listPdfMerge.classList.add("hidden");
-            listPdfMerge.innerHTML = "";
             return;
         }
         listPdfMerge.classList.remove("hidden");
-        listPdfMerge.innerHTML = pdfMergeFiles.map((f, idx) => `
-            <div class="flex items-center justify-between bg-black/40 border border-white/10 px-3 py-2 rounded-xl text-xs text-white">
-                <span class="truncate max-w-[280px]">📄 ${idx + 1}. ${escapeHtml(f.name)}</span>
-                <span class="text-gray-400 text-[11px]">${formatBytes(f.size)}</span>
-            </div>
-        `).join("");
+        pdfMergeFiles.forEach((f, idx) => {
+            const row = document.createElement("div");
+            row.className = "flex items-center justify-between bg-black/40 border border-white/10 px-3 py-2 rounded-xl text-xs text-white";
+            const nameEl = document.createElement("span");
+            nameEl.className = "truncate max-w-[280px]";
+            nameEl.textContent = `📄 ${idx + 1}. ${f.name}`;
+            const sizeEl = document.createElement("span");
+            sizeEl.className = "text-gray-400 text-[11px]";
+            sizeEl.textContent = formatBytes(f.size);
+            row.append(nameEl, sizeEl);
+            listPdfMerge.appendChild(row);
+        });
     }
 
     if (dropPdfMerge && inputPdfMerge) {
@@ -3089,13 +3524,16 @@ document.addEventListener("DOMContentLoaded", () => {
                     body: fd
                 });
                 if (!resp.ok) {
-                    const err = await resp.json().catch(() => ({}));
-                    throw new Error(err.message || "PDF birleştirme hatası.");
+                    const errMsg = await extractErrorMessage(resp, i18n('pdf_merge_failed'));
+                    throw new Error(errMsg);
                 }
                 const blob = await resp.blob();
-                downloadBlob(blob, "birlestirilmis_belge.pdf");
-                stopGlobalProgress(true, "PDF'ler Başarıyla Birleştirildi!");
-                showToast("success", "📄 Birleştirilmiş PDF indirildi!");
+                const outName = parseContentDispositionFilename(resp, "merged_document.pdf");
+                const saveState = await downloadBlob(blob, outName);
+                stopGlobalProgress(true, i18n('pdf_merge_done'));
+                if (saveState !== 'canceled') {
+                    showToast("success", `📄 ${i18n('pdf_merge_downloaded')}`);
+                }
             } catch (err) {
                 stopGlobalProgress(false);
                 showToast("error", `⚠️ ${err.message}`);
@@ -3116,6 +3554,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnPdfSplitApply = document.getElementById("btn-pdf-split-apply");
 
     if (dropPdfSplit && inputPdfSplit) {
+        const handlePdfSplitFile = (file) => {
+            pdfSplitFile = file;
+            if (namePdfSplit) namePdfSplit.textContent = pdfSplitFile.name;
+            if (sizePdfSplit) sizePdfSplit.textContent = formatBytes(pdfSplitFile.size);
+            if (infoPdfSplit) {
+                infoPdfSplit.classList.remove("hidden");
+                infoPdfSplit.classList.add("visible");
+            }
+        };
         dropPdfSplit.addEventListener("click", (e) => {
             if (e.target !== btnPdfSplitClear && !btnPdfSplitClear?.contains(e.target)) {
                 inputPdfSplit.click();
@@ -3123,17 +3570,17 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         inputPdfSplit.addEventListener("change", () => {
             if (inputPdfSplit.files && inputPdfSplit.files[0]) {
-                pdfSplitFile = inputPdfSplit.files[0];
-                if (namePdfSplit) namePdfSplit.textContent = pdfSplitFile.name;
-                if (sizePdfSplit) sizePdfSplit.textContent = formatBytes(pdfSplitFile.size);
-                if (infoPdfSplit) infoPdfSplit.classList.remove("hidden");
+                handlePdfSplitFile(inputPdfSplit.files[0]);
             }
         });
         btnPdfSplitClear?.addEventListener("click", (e) => {
             e.stopPropagation();
             pdfSplitFile = null;
             inputPdfSplit.value = "";
-            if (infoPdfSplit) infoPdfSplit.classList.add("hidden");
+            if (infoPdfSplit) {
+                infoPdfSplit.classList.remove("visible");
+                infoPdfSplit.classList.add("hidden");
+            }
         });
         ['dragenter', 'dragover'].forEach(eventName => {
             dropPdfSplit.addEventListener(eventName, (e) => { e.preventDefault(); dropPdfSplit.classList.add('border-red-500'); });
@@ -3144,10 +3591,7 @@ document.addEventListener("DOMContentLoaded", () => {
         dropPdfSplit.addEventListener('drop', (e) => {
             const dt = e.dataTransfer;
             if (dt && dt.files && dt.files[0]) {
-                pdfSplitFile = dt.files[0];
-                if (namePdfSplit) namePdfSplit.textContent = pdfSplitFile.name;
-                if (sizePdfSplit) sizePdfSplit.textContent = formatBytes(pdfSplitFile.size);
-                if (infoPdfSplit) infoPdfSplit.classList.remove("hidden");
+                handlePdfSplitFile(dt.files[0]);
             }
         });
     }
@@ -3160,7 +3604,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             const pages = inputPdfPages ? inputPdfPages.value.trim() : "";
             if (!pages) {
-                showToast("error", "Lütfen çıkarılacak sayfa veya aralıkları girin (Örn: 1-3).");
+                showToast("error", i18n("select_split_pages_error"));
                 return;
             }
 
@@ -3181,14 +3625,16 @@ document.addEventListener("DOMContentLoaded", () => {
                     body: fd
                 });
                 if (!resp.ok) {
-                    const err = await resp.json().catch(() => ({}));
-                    throw new Error(err.message || "Sayfa bölme işlemi başarısız.");
+                    const errMsg = await extractErrorMessage(resp, i18n('pdf_split_failed'));
+                    throw new Error(errMsg);
                 }
                 const blob = await resp.blob();
-                const outName = `${pdfSplitFile.name.replace(/\.[^.]+$/, "")}_sayfalar.pdf`;
-                downloadBlob(blob, outName);
-                stopGlobalProgress(true, "Sayfalar Başarıyla Çıkarıldı!");
-                showToast("success", `✂️ Bölünmüş PDF indirildi: ${outName}`);
+                const outName = parseContentDispositionFilename(resp, `${pdfSplitFile.name.replace(/\.[^.]+$/, "")}_pages.pdf`);
+                const saveState = await downloadBlob(blob, outName);
+                stopGlobalProgress(true, i18n('pdf_split_done'));
+                if (saveState !== 'canceled') {
+                    showToast("success", `✂️ ${i18n('pdf_split_downloaded')} ${outName}`);
+                }
             } catch (err) {
                 stopGlobalProgress(false);
                 showToast("error", `⚠️ ${err.message}`);
@@ -3212,6 +3658,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const btnDownloadPdfText = document.getElementById("btn-download-pdf-text");
 
     if (dropPdfText && inputPdfText) {
+        const handlePdfTextFile = (file) => {
+            pdfTextFile = file;
+            if (namePdfText) namePdfText.textContent = pdfTextFile.name;
+            if (sizePdfText) sizePdfText.textContent = formatBytes(pdfTextFile.size);
+            if (infoPdfText) {
+                infoPdfText.classList.remove("hidden");
+                infoPdfText.classList.add("visible");
+            }
+        };
         dropPdfText.addEventListener("click", (e) => {
             if (e.target !== btnPdfTextClear && !btnPdfTextClear?.contains(e.target)) {
                 inputPdfText.click();
@@ -3219,17 +3674,17 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         inputPdfText.addEventListener("change", () => {
             if (inputPdfText.files && inputPdfText.files[0]) {
-                pdfTextFile = inputPdfText.files[0];
-                if (namePdfText) namePdfText.textContent = pdfTextFile.name;
-                if (sizePdfText) sizePdfText.textContent = formatBytes(pdfTextFile.size);
-                if (infoPdfText) infoPdfText.classList.remove("hidden");
+                handlePdfTextFile(inputPdfText.files[0]);
             }
         });
         btnPdfTextClear?.addEventListener("click", (e) => {
             e.stopPropagation();
             pdfTextFile = null;
             inputPdfText.value = "";
-            if (infoPdfText) infoPdfText.classList.add("hidden");
+            if (infoPdfText) {
+                infoPdfText.classList.remove("visible");
+                infoPdfText.classList.add("hidden");
+            }
             if (boxPdfTextResult) boxPdfTextResult.classList.add("hidden");
         });
         ['dragenter', 'dragover'].forEach(eventName => {
@@ -3241,10 +3696,7 @@ document.addEventListener("DOMContentLoaded", () => {
         dropPdfText.addEventListener('drop', (e) => {
             const dt = e.dataTransfer;
             if (dt && dt.files && dt.files[0]) {
-                pdfTextFile = dt.files[0];
-                if (namePdfText) namePdfText.textContent = pdfTextFile.name;
-                if (sizePdfText) sizePdfText.textContent = formatBytes(pdfTextFile.size);
-                if (infoPdfText) infoPdfText.classList.remove("hidden");
+                handlePdfTextFile(dt.files[0]);
             }
         });
     }
@@ -3271,14 +3723,14 @@ document.addEventListener("DOMContentLoaded", () => {
                     body: fd
                 });
                 if (!resp.ok) {
-                    const err = await resp.json().catch(() => ({}));
-                    throw new Error(err.message || "PDF metin çıkarma hatası.");
+                    const errMsg = await extractErrorMessage(resp, i18n('pdf_text_failed'));
+                    throw new Error(errMsg);
                 }
                 const data = await resp.json();
                 if (contentPdfText) contentPdfText.value = data.text || "";
                 if (boxPdfTextResult) boxPdfTextResult.classList.remove("hidden");
-                stopGlobalProgress(true, "Metin Başarıyla Çıkarıldı!");
-                showToast("success", `📄 ${data.pages || 0} sayfalık metin çıkarıldı!`);
+                stopGlobalProgress(true, i18n('pdf_text_done'));
+                showToast("success", `📄 ${data.pages || 0} ${i18n('pdf_text_pages')}`);
             } catch (err) {
                 stopGlobalProgress(false);
                 showToast("error", `⚠️ ${err.message}`);
@@ -3298,10 +3750,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (btnDownloadPdfText && contentPdfText) {
-        btnDownloadPdfText.addEventListener("click", () => {
+        btnDownloadPdfText.addEventListener("click", async () => {
             const blob = new Blob([contentPdfText.value], { type: "text/plain;charset=utf-8" });
-            const outName = `${pdfTextFile ? pdfTextFile.name.replace(/\.[^.]+$/, "") : "belge"}_metin.txt`;
-            downloadBlob(blob, outName);
+            const outName = `${pdfTextFile ? pdfTextFile.name.replace(/\.[^.]+$/, "") : "document"}_text.txt`;
+            await downloadBlob(blob, outName);
         });
     }
 
@@ -3365,10 +3817,19 @@ document.addEventListener("DOMContentLoaded", () => {
         if (sliderFxPitch) sliderFxPitch.value = "1.00";
         if (checkFxReverb) checkFxReverb.checked = false;
         updateFxLabels();
-        showToast("info", "🔄 Standart (1.0x) sıfırlandı");
+        showToast("info", "🔄 " + i18n("preset_reset_loaded"));
     });
 
     if (dropAudioFx && inputAudioFx) {
+        const handleAudioFxFile = (file) => {
+            audioFxFile = file;
+            if (nameAudioFx) nameAudioFx.textContent = audioFxFile.name;
+            if (sizeAudioFx) sizeAudioFx.textContent = formatBytes(audioFxFile.size);
+            if (infoAudioFx) {
+                infoAudioFx.classList.remove("hidden");
+                infoAudioFx.classList.add("visible");
+            }
+        };
         dropAudioFx.addEventListener("click", (e) => {
             if (e.target !== btnAudioFxClear && !btnAudioFxClear?.contains(e.target)) {
                 inputAudioFx.click();
@@ -3376,17 +3837,17 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         inputAudioFx.addEventListener("change", () => {
             if (inputAudioFx.files && inputAudioFx.files[0]) {
-                audioFxFile = inputAudioFx.files[0];
-                if (nameAudioFx) nameAudioFx.textContent = audioFxFile.name;
-                if (sizeAudioFx) sizeAudioFx.textContent = formatBytes(audioFxFile.size);
-                if (infoAudioFx) infoAudioFx.classList.remove("hidden");
+                handleAudioFxFile(inputAudioFx.files[0]);
             }
         });
         btnAudioFxClear?.addEventListener("click", (e) => {
             e.stopPropagation();
             audioFxFile = null;
             inputAudioFx.value = "";
-            if (infoAudioFx) infoAudioFx.classList.add("hidden");
+            if (infoAudioFx) {
+                infoAudioFx.classList.remove("visible");
+                infoAudioFx.classList.add("hidden");
+            }
         });
         ['dragenter', 'dragover'].forEach(eventName => {
             dropAudioFx.addEventListener(eventName, (e) => { e.preventDefault(); dropAudioFx.classList.add('border-emerald-500'); });
@@ -3397,10 +3858,7 @@ document.addEventListener("DOMContentLoaded", () => {
         dropAudioFx.addEventListener('drop', (e) => {
             const dt = e.dataTransfer;
             if (dt && dt.files && dt.files[0]) {
-                audioFxFile = dt.files[0];
-                if (nameAudioFx) nameAudioFx.textContent = audioFxFile.name;
-                if (sizeAudioFx) sizeAudioFx.textContent = formatBytes(audioFxFile.size);
-                if (infoAudioFx) infoAudioFx.classList.remove("hidden");
+                handleAudioFxFile(dt.files[0]);
             }
         });
     }
@@ -3430,14 +3888,16 @@ document.addEventListener("DOMContentLoaded", () => {
                     body: fd
                 });
                 if (!resp.ok) {
-                    const err = await resp.json().catch(() => ({}));
-                    throw new Error(err.message || "Ses efekti uygulama başarısız.");
+                    const errMsg = await extractErrorMessage(resp, i18n('fx_failed'));
+                    throw new Error(errMsg);
                 }
                 const blob = await resp.blob();
-                const outName = `${audioFxFile.name.replace(/\.[^.]+$/, "")}_fx.mp3`;
-                downloadBlob(blob, outName);
-                stopGlobalProgress(true, "Efekt Başarıyla Uygulandı!");
-                showToast("success", `🎵 Efektli ses indirildi: ${outName}`);
+                const outName = parseContentDispositionFilename(resp, `${audioFxFile.name.replace(/\.[^.]+$/, "")}_fx.mp3`);
+                const saveState = await downloadBlob(blob, outName);
+                stopGlobalProgress(true, i18n('fx_done'));
+                if (saveState !== 'canceled') {
+                    showToast("success", `🎵 ${i18n('fx_downloaded')} ${outName}`);
+                }
             } catch (err) {
                 stopGlobalProgress(false);
                 showToast("error", `⚠️ ${err.message}`);
@@ -3451,6 +3911,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // ═════════════════════════════════════════════════════════════════
     // 14. NOISE CLEANER
     // ═════════════════════════════════════════════════════════════════
+    const NOISE_VIDEO_EXTS = new Set(["mp4", "mkv", "mov", "webm", "avi", "flv", "wmv", "m4v"]);
     let noiseCleanerFile = null;
     const dropNoise = document.getElementById("drop-zone-noisecleaner");
     const inputNoise = document.getElementById("file-input-noisecleaner");
@@ -3464,17 +3925,29 @@ document.addEventListener("DOMContentLoaded", () => {
     const checkNoiseVoiceFocus = document.getElementById("check-noise-voice-focus");
     const btnNoiseApply = document.getElementById("btn-noisecleaner-apply");
 
-    sliderNoiseNr?.addEventListener("input", () => {
-        if (labelNoiseStrength) {
-            const val = parseInt(sliderNoiseNr.value, 10);
-            let desc = "Dengeli";
-            if (val <= 8) desc = "Hafif";
-            else if (val >= 20) desc = "Yoğun Filtre";
-            labelNoiseStrength.textContent = `${val} dB (${desc})`;
-        }
-    });
+    function updateNoiseStrengthLabel() {
+        if (!sliderNoiseNr || !labelNoiseStrength) return;
+        const val = parseInt(sliderNoiseNr.value, 10);
+        let desc = i18n('noise_balanced');
+        if (val <= 8) desc = i18n('noise_light');
+        else if (val === 12) desc = i18n('noise_recommended');
+        else if (val >= 20) desc = i18n('noise_heavy');
+        labelNoiseStrength.textContent = `${val} dB (${desc})`;
+    }
+
+    sliderNoiseNr?.addEventListener("input", updateNoiseStrengthLabel);
+    updateNoiseStrengthLabel();
 
     if (dropNoise && inputNoise) {
+        const handleNoiseFile = (file) => {
+            noiseCleanerFile = file;
+            if (nameNoise) nameNoise.textContent = noiseCleanerFile.name;
+            if (sizeNoise) sizeNoise.textContent = formatBytes(noiseCleanerFile.size);
+            if (infoNoise) {
+                infoNoise.classList.remove("hidden");
+                infoNoise.classList.add("visible");
+            }
+        };
         dropNoise.addEventListener("click", (e) => {
             if (e.target !== btnNoiseClear && !btnNoiseClear?.contains(e.target)) {
                 inputNoise.click();
@@ -3482,17 +3955,17 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         inputNoise.addEventListener("change", () => {
             if (inputNoise.files && inputNoise.files[0]) {
-                noiseCleanerFile = inputNoise.files[0];
-                if (nameNoise) nameNoise.textContent = noiseCleanerFile.name;
-                if (sizeNoise) sizeNoise.textContent = formatBytes(noiseCleanerFile.size);
-                if (infoNoise) infoNoise.classList.remove("hidden");
+                handleNoiseFile(inputNoise.files[0]);
             }
         });
         btnNoiseClear?.addEventListener("click", (e) => {
             e.stopPropagation();
             noiseCleanerFile = null;
             inputNoise.value = "";
-            if (infoNoise) infoNoise.classList.add("hidden");
+            if (infoNoise) {
+                infoNoise.classList.remove("visible");
+                infoNoise.classList.add("hidden");
+            }
         });
         ['dragenter', 'dragover'].forEach(eventName => {
             dropNoise.addEventListener(eventName, (e) => { e.preventDefault(); dropNoise.classList.add('border-sky-500'); });
@@ -3503,10 +3976,7 @@ document.addEventListener("DOMContentLoaded", () => {
         dropNoise.addEventListener('drop', (e) => {
             const dt = e.dataTransfer;
             if (dt && dt.files && dt.files[0]) {
-                noiseCleanerFile = dt.files[0];
-                if (nameNoise) nameNoise.textContent = noiseCleanerFile.name;
-                if (sizeNoise) sizeNoise.textContent = formatBytes(noiseCleanerFile.size);
-                if (infoNoise) infoNoise.classList.remove("hidden");
+                handleNoiseFile(dt.files[0]);
             }
         });
     }
@@ -3535,14 +4005,19 @@ document.addEventListener("DOMContentLoaded", () => {
                     body: fd
                 });
                 if (!resp.ok) {
-                    const err = await resp.json().catch(() => ({}));
-                    throw new Error(err.message || "Dip gürültü temizleme hatası.");
+                    const errMsg = await extractErrorMessage(resp, i18n('noise_failed'));
+                    throw new Error(errMsg);
                 }
                 const blob = await resp.blob();
-                const outName = `${noiseCleanerFile.name.replace(/\.[^.]+$/, "")}_temiz.mp3`;
-                downloadBlob(blob, outName);
-                stopGlobalProgress(true, "Gürültü Başarıyla Temizlendi!");
-                showToast("success", `✨ Temizlenmiş ses indirildi: ${outName}`);
+                const stem = noiseCleanerFile.name.replace(/\.[^.]+$/, "");
+                const origExt = (noiseCleanerFile.name.split('.').pop() || '').toLowerCase();
+                const fallbackExt = NOISE_VIDEO_EXTS.has(origExt) ? origExt : 'mp3';
+                const outName = parseContentDispositionFilename(resp, `${stem}_clean.${fallbackExt}`);
+                const saveState = await downloadBlob(blob, outName);
+                stopGlobalProgress(true, i18n('noise_done'));
+                if (saveState !== 'canceled') {
+                    showToast("success", `✨ ${i18n('noise_downloaded')} ${outName}`);
+                }
             } catch (err) {
                 stopGlobalProgress(false);
                 showToast("error", `⚠️ ${err.message}`);
@@ -3552,6 +4027,17 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         });
     }
+
+    // Register dynamic label updater so language switches keep JS-driven labels in sync
+    window.updateDynamicLabels = function () {
+        updateNoiseStrengthLabel();
+        updateVaultModeUI();
+        const text = document.getElementById('mode-status-text');
+        if (text) {
+            text.textContent = currentMode === 'pc' ? i18n('mode_badge_pc') : i18n('mode_badge_local');
+        }
+    };
+    window.updateDynamicLabels();
 
 });
 
@@ -3566,18 +4052,20 @@ window.purgeVram = async function() {
         const resp = await fetch(`${apiBase}/api/purge-vram`, { method: "POST" });
         if (resp.ok) {
             const data = await resp.json();
-            const ramMb = data.status?.ram?.used_mb ? `${data.status.ram.used_mb} MB RAM` : '';
+            const used = data.status?.cpu_ram_used_mb;
+            const suffix = (used !== undefined && used !== null) ? ` (${used} MB)` : '';
             if (typeof showToast === 'function') {
-                showToast("success", `🧹 VRAM ve modeller başarıyla boşaltıldı! (${ramMb})`);
+                showToast("success", `🧹 ${i18n('vram_purge_success')}${suffix}`);
             } else {
-                alert("VRAM ve modeller boşaltıldı!");
+                alert(`${i18n('vram_purge_success')}${suffix}`);
             }
         } else {
-            throw new Error(`HTTP ${resp.status}`);
+            const errMsg = await extractErrorMessage(resp, i18n("vram_purge_failed"));
+            throw new Error(errMsg);
         }
     } catch (e) {
         if (typeof showToast === 'function') {
-            showToast("error", "⚠️ " + i18n("vram_purge_failed"));
+            showToast("error", `⚠️ ${e.message || i18n("vram_purge_failed")}`);
         }
     } finally {
         if (btn) btn.disabled = false;
@@ -3656,7 +4144,10 @@ async function postLanAccess(body) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
     });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    if (!resp.ok) {
+        const errMsg = await extractErrorMessage(resp, `HTTP ${resp.status}`);
+        throw new Error(errMsg);
+    }
     return resp.json();
 }
 
@@ -3774,16 +4265,16 @@ window.saveOperatingModeSettings = function() {
     if (dot && text) {
         if (currentMode === 'pc') {
             dot.className = "w-2 h-2 rounded-full bg-green-400";
-            text.textContent = "PC Server";
+            text.textContent = i18n('mode_badge_pc');
         } else {
             dot.className = "w-2 h-2 rounded-full bg-pink-400";
-            text.textContent = "Yerel Mobil";
+            text.textContent = i18n('mode_badge_local');
         }
     }
 
     window.closeDeviceModeModal();
     if (typeof showToast === 'function') {
-        showToast("success", `✅ Mod güncellendi: ${currentMode === 'pc' ? 'PC Sunucusu (GPU)' : 'Yerel Cihaz Modu'}`);
+        showToast("success", `✅ ${currentMode === 'pc' ? i18n('mode_updated_pc') : i18n('mode_updated_local')}`);
     }
 };
 
@@ -3800,10 +4291,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (dot && text) {
         if (currentMode === 'pc') {
             dot.className = "w-2 h-2 rounded-full bg-green-400";
-            text.textContent = "PC Server";
+            text.textContent = i18n('mode_badge_pc');
         } else {
             dot.className = "w-2 h-2 rounded-full bg-pink-400";
-            text.textContent = "Yerel Mobil";
+            text.textContent = i18n('mode_badge_local');
         }
     }
 
@@ -3812,8 +4303,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (typeof window.checkMobileOnboarding === 'function') {
             window.checkMobileOnboarding();
         }
-        // Startup check: AI Models integrity check on Windows / PC desktop
-        if (typeof window.checkAiIntegrity === 'function') {
+        // Startup check: AI Models integrity check on host computer only
+        if (IS_HOST_PAGE && typeof window.checkAiIntegrity === 'function') {
             window.checkAiIntegrity();
         }
     }, 600);
@@ -3822,7 +4313,19 @@ document.addEventListener('DOMContentLoaded', () => {
 // ═════════════════════════════════════════════════════════════════
 // AI SETUP & INTEGRITY CHECK (Windows & Web)
 // ═════════════════════════════════════════════════════════════════
+let aiInstallTimer = null;
+let aiInstallPolling = false;
+
+function stopAiInstallPolling() {
+    aiInstallPolling = false;
+    if (aiInstallTimer) {
+        clearTimeout(aiInstallTimer);
+        aiInstallTimer = null;
+    }
+}
+
 window.openAiSetupModal = function() {
+    if (!IS_HOST_PAGE) return;
     const modal = document.getElementById('ai-setup-modal');
     if (modal) modal.classList.remove('hidden');
     window.checkAiIntegrity(true);
@@ -3837,52 +4340,55 @@ window.checkAiIntegrity = async function(isManual = false) {
         const data = await resp.json();
 
         const badgeGen = document.getElementById('badge-ai-realesrgan');
+        const badgeAnime = document.getElementById('badge-ai-realesrgan-anime');
         const badgeLama = document.getElementById('badge-ai-lama');
         const badgeU2 = document.getElementById('badge-ai-u2net');
 
-        if (badgeGen && data.models && data.models.realesrgan_general) {
-            badgeGen.innerHTML = data.models.realesrgan_general.installed 
-                ? `<span class="text-green-400 font-bold">✅ ${i18n('models_installed_ok')}</span>`
-                : `<span class="text-amber-400 font-bold">⚠️ ${i18n('models_missing')} (67MB)</span>`;
-        }
-        if (badgeLama && data.models && data.models.lama) {
-            badgeLama.innerHTML = data.models.lama.installed 
-                ? `<span class="text-green-400 font-bold">✅ ${i18n('models_installed_ok')}</span>`
-                : `<span class="text-amber-400 font-bold">⚠️ ${i18n('models_missing')} (200MB)</span>`;
-        }
-        if (badgeU2 && data.models && data.models.u2net) {
-            badgeU2.innerHTML = data.models.u2net.installed 
-                ? `<span class="text-green-400 font-bold">✅ ${i18n('models_installed_ok')}</span>`
-                : `<span class="text-amber-400 font-bold">⚠️ ${i18n('models_missing')} (176MB)</span>`;
-        }
+        const renderModelBadge = (el, modelInfo, sizeLabel) => {
+            if (!el || !modelInfo) return;
+            const span = document.createElement('span');
+            if (modelInfo.installed) {
+                span.className = 'text-green-400 font-bold';
+                span.textContent = `✅ ${i18n('models_installed_ok')}`;
+            } else {
+                span.className = 'text-amber-400 font-bold';
+                span.textContent = `⚠️ ${i18n('models_missing')} (${sizeLabel})`;
+            }
+            el.replaceChildren(span);
+        };
 
-        // Toggle Delete Button visibility if any model is installed on disk
+        renderModelBadge(badgeGen, data.models?.realesrgan_general, '67MB');
+        renderModelBadge(badgeAnime, data.models?.realesrgan_anime, '~18MB');
+        renderModelBadge(badgeLama, data.models?.lama, '200MB');
+        renderModelBadge(badgeU2, data.models?.u2net, '176MB');
+
+        // Toggle Delete Button visibility if any model is installed on disk (host-only)
         const btnDelete = document.getElementById('btn-delete-ai-models');
         const btnInstall = document.getElementById('btn-start-ai-install');
         const anyInstalled = data.models && Object.values(data.models).some(m => m.installed);
 
         if (btnDelete) {
-            if (anyInstalled) {
+            if (IS_HOST_PAGE && anyInstalled) {
                 btnDelete.classList.remove('hidden');
             } else {
                 btnDelete.classList.add('hidden');
             }
         }
 
-        if (btnInstall) {
+        if (btnInstall && IS_HOST_PAGE) {
             if (data.all_installed) {
-                btnInstall.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> <span>${i18n('ai_models_installed_all')}</span>`;
+                btnInstall.innerHTML = `<i class="fa-solid fa-check text-green-400"></i> <span>${escapeHtml(i18n('ai_models_installed_all'))}</span>`;
                 btnInstall.disabled = true;
                 btnInstall.className = "px-5 py-2.5 rounded-xl bg-green-500/20 text-green-300 border border-green-500/30 text-xs font-bold flex items-center gap-2 cursor-default";
             } else {
-                btnInstall.innerHTML = `<i class="fa-solid fa-download"></i> <span data-i18n="btn_install_ai_models">${i18n('btn_install_ai_models')}</span>`;
+                btnInstall.innerHTML = `<i class="fa-solid fa-download"></i> <span data-i18n="btn_install_ai_models">${escapeHtml(i18n('btn_install_ai_models'))}</span>`;
                 btnInstall.disabled = false;
                 btnInstall.className = "px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-amber-500 text-white text-xs font-extrabold shadow-[0_0_20px_rgba(168,85,247,0.4)] hover:opacity-90 transition-all flex items-center gap-2";
             }
         }
 
         const dismissed = localStorage.getItem('gtoolbox_ai_setup_dismissed');
-        if ((!data.essential_installed && !dismissed) || isManual) {
+        if (IS_HOST_PAGE && ((!data.essential_installed && !dismissed) || isManual)) {
             const modal = document.getElementById('ai-setup-modal');
             if (modal) modal.classList.remove('hidden');
         }
@@ -3892,6 +4398,7 @@ window.checkAiIntegrity = async function(isManual = false) {
 };
 
 window.closeAiSetupModal = function(rememberDismiss = false) {
+    stopAiInstallPolling();
     const modal = document.getElementById('ai-setup-modal');
     if (modal) modal.classList.add('hidden');
     if (rememberDismiss) {
@@ -3900,7 +4407,7 @@ window.closeAiSetupModal = function(rememberDismiss = false) {
 };
 
 window.deleteInstalledAiModels = async function() {
-    const confirmMsg = i18n('confirm_delete_ai') || "Are you sure you want to delete local AI models from disk to free up space?";
+    const confirmMsg = i18n('confirm_delete_ai');
     if (!confirm(confirmMsg)) return;
 
     const btn = document.getElementById('btn-delete-ai-models');
@@ -3911,30 +4418,37 @@ window.deleteInstalledAiModels = async function() {
 
     try {
         const res = await fetch(`${getApiBaseUrl()}/api/delete-ai-models`, { method: 'POST' });
+        if (!res.ok) {
+            const errMsg = await extractErrorMessage(res, i18n('ai_delete_failed'));
+            throw new Error(errMsg);
+        }
         const data = await res.json();
         if (data.success) {
             showToast("success", `🗑️ ${i18n('ai_deleted_msg')} (${data.freed_mb} MB)`);
             localStorage.removeItem('gtoolbox_ai_setup_dismissed');
             await window.checkAiIntegrity(true);
         } else {
-            showToast("error", "An error occurred while deleting models.");
+            showToast("error", `⚠️ ${data.message || data.detail || i18n('ai_delete_failed')}`);
         }
     } catch (e) {
-        showToast("error", "Connection error: Failed to delete models.");
+        showToast("error", `⚠️ ${e.message || i18n('ai_delete_failed')}`);
     } finally {
         if (btn) {
-            btn.classList.remove('hidden');
             btn.disabled = false;
-            btn.innerHTML = `<i class="fa-solid fa-trash-can text-red-400"></i> <span>${i18n('btn_delete_ai_models')}</span>`;
+            btn.innerHTML = `<i class="fa-solid fa-trash-can text-red-400"></i> <span>${escapeHtml(i18n('btn_delete_ai_models'))}</span>`;
         }
     }
 };
 
 window.restartAsAdmin = async function() {
-    if (!confirm("Do you want to restart G-Toolbox as Administrator? Windows will prompt for confirmation.")) return;
+    if (!confirm(i18n('confirm_restart_admin'))) return;
     try {
-        showToast("info", "Requesting Administrator privileges...");
-        await fetch(`${getApiBaseUrl()}/api/restart-as-admin`, { method: 'POST' });
+        showToast("info", i18n('requesting_admin'));
+        const res = await fetch(`${getApiBaseUrl()}/api/restart-as-admin`, { method: 'POST' });
+        if (!res.ok) {
+            const errMsg = await extractErrorMessage(res, i18n('action_failed'));
+            showToast("error", `⚠️ ${errMsg}`);
+        }
     } catch (e) {
         console.warn("Restart triggered", e);
     }
@@ -3942,7 +4456,11 @@ window.restartAsAdmin = async function() {
 
 window.openSecuritySettings = async function() {
     try {
-        await fetch(`${getApiBaseUrl()}/api/open-security-settings`, { method: 'POST' });
+        const res = await fetch(`${getApiBaseUrl()}/api/open-security-settings`, { method: 'POST' });
+        if (!res.ok) {
+            const errMsg = await extractErrorMessage(res, i18n('action_failed'));
+            showToast("error", `⚠️ ${errMsg}`);
+        }
     } catch (e) {
         console.warn("Open security settings failed", e);
     }
@@ -3957,6 +4475,8 @@ window.startAiInstallation = async function() {
     const errBox = document.getElementById('ai-install-error-box');
     const errDesc = document.getElementById('ai-install-error-desc');
 
+    stopAiInstallPolling();
+
     if (btn) {
         btn.disabled = true;
         btn.classList.add('hidden');
@@ -3965,12 +4485,31 @@ window.startAiInstallation = async function() {
     if (errBox) errBox.classList.add('hidden');
 
     try {
-        await fetch(`${getApiBaseUrl()}/api/install-ai-models`, { method: 'POST' });
+        const startRes = await fetch(`${getApiBaseUrl()}/api/install-ai-models`, { method: 'POST' });
+        if (!startRes.ok) {
+            const errMsg = await extractErrorMessage(startRes, i18n('ai_download_failed'));
+            throw new Error(errMsg);
+        }
 
-        const poll = setInterval(async () => {
+        aiInstallPolling = true;
+        let consecutiveErrors = 0;
+        const maxPollErrors = 5;
+
+        const pollOnce = async () => {
+            if (!aiInstallPolling) return;
+            const modal = document.getElementById('ai-setup-modal');
+            if (modal && modal.classList.contains('hidden')) {
+                stopAiInstallPolling();
+                return;
+            }
+
             try {
                 const res = await fetch(`${getApiBaseUrl()}/api/ai-status`);
+                if (!res.ok) {
+                    throw new Error(await extractErrorMessage(res, `HTTP ${res.status}`));
+                }
                 const data = await res.json();
+                consecutiveErrors = 0;
                 const prog = data.install_progress;
 
                 if (prog) {
@@ -3979,7 +4518,7 @@ window.startAiInstallation = async function() {
                     if (bar) bar.style.width = `${prog.progress}%`;
 
                     if (prog.status === 'done' || prog.progress >= 100) {
-                        clearInterval(poll);
+                        stopAiInstallPolling();
                         if (statusText) statusText.textContent = `🎉 ${i18n('models_ready')}`;
                         if (errBox) errBox.classList.add('hidden');
                         showToast("success", `🎉 ${i18n('models_ready')}`);
@@ -3991,9 +4530,10 @@ window.startAiInstallation = async function() {
                                 btn.disabled = false;
                             }
                         }, 1200);
+                        return;
                     } else if (prog.status === 'error') {
-                        clearInterval(poll);
-                        if (statusText) statusText.textContent = `⚠️ Error: ${prog.error}`;
+                        stopAiInstallPolling();
+                        if (statusText) statusText.textContent = `⚠️ ${prog.error}`;
                         if (btn) {
                             btn.classList.remove('hidden');
                             btn.disabled = false;
@@ -4003,14 +4543,40 @@ window.startAiInstallation = async function() {
                             if (errDesc) errDesc.textContent = prog.error;
                         }
                         showToast("error", `⚠️ ${prog.error}`);
+                        return;
+                    } else if (prog.status === 'idle') {
+                        stopAiInstallPolling();
+                        if (btn) {
+                            btn.classList.remove('hidden');
+                            btn.disabled = false;
+                        }
+                        return;
                     }
                 }
             } catch (e) {
+                consecutiveErrors += 1;
                 console.warn("Poll failed", e);
+                if (consecutiveErrors >= maxPollErrors) {
+                    stopAiInstallPolling();
+                    showToast("error", `⚠️ ${e.message || i18n('server_error')}`);
+                    if (btn) {
+                        btn.classList.remove('hidden');
+                        btn.disabled = false;
+                    }
+                    return;
+                }
             }
-        }, 1000);
+
+            if (aiInstallPolling) {
+                aiInstallTimer = setTimeout(pollOnce, 1000);
+            }
+        };
+
+        aiInstallTimer = setTimeout(pollOnce, 1000);
     } catch (e) {
-        showToast("error", "Connection error: Failed to download models.");
+        stopAiInstallPolling();
+        if (progressBox) progressBox.classList.add('hidden');
+        showToast("error", `⚠️ ${e.message || i18n('ai_download_failed')}`);
         if (btn) {
             btn.classList.remove('hidden');
             btn.disabled = false;

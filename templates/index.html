@@ -16,8 +16,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 
-    <!-- Favicon -->
+    <!-- Favicon & Touch Icon -->
     <link rel="icon" href="/static/favicon.ico" type="image/x-icon" />
+    <link rel="apple-touch-icon" href="/static/icon-192.png" />
 
     <!-- Tailwind CSS (prebuilt for offline use: `npm run build:css`) -->
     <link rel="stylesheet" href="/static/vendor/tailwind.css" />
@@ -37,40 +38,39 @@
     <div class="ambient-orb orb-2"></div>
 
     <!-- ═══ HOME VIEW ═══════════════════════════════════════ -->
-
-    <div class="absolute top-6 right-6 md:top-8 md:right-10 z-50 flex items-center justify-center gap-2 px-3 py-1.5 rounded-xl bg-black/40 backdrop-blur-md border border-white/10 shadow-lg">
-        <button id="btn-device-mode" onclick="openDeviceModeModal()"
-            class="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-300 hover:bg-purple-500/20 transition-all text-xs font-semibold"
-            title="Cihaz ve Bağlantı Modu">
-            <span id="mode-status-dot" class="w-2 h-2 rounded-full bg-green-400"></span>
-            <span id="mode-status-text">PC Server</span>
-            <i class="fa-solid fa-sliders text-[10px] text-purple-400"></i>
-        </button>
-        <div class="w-px h-4 bg-white/20"></div>
-        <button id="btn-purge-vram-home" onclick="purgeVram()"
-            class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-500/10 border border-red-500/20 text-red-300 hover:bg-red-500/20 transition-all text-xs font-semibold"
-            title="VRAM & Bellek Boşalt">
-            <i class="fa-solid fa-broom text-[11px] text-red-400"></i>
-            <span data-i18n="btn_purge_vram">VRAM Boşalt</span>
-        </button>
-        <div class="w-px h-4 bg-white/20"></div>
-        <button id="btn-ai-manage" onclick="openAiSetupModal()"
-            class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 hover:bg-indigo-500/20 transition-all text-xs font-semibold"
-            title="Yapay Zeka Modelleri & Depolama">
-            <i class="fa-solid fa-brain text-[11px] text-indigo-400"></i>
-            <span data-i18n="btn_ai_models">Yapay Zeka</span>
-        </button>
-        <div class="w-px h-4 bg-white/20"></div>
-        <button id="lang-en"
-            class="lang-btn-en flex items-center gap-1.5 hover:text-purple-400 transition-colors text-xs font-bold text-gray-300 px-1"
-            onclick="changeLanguage('en')">🇬🇧 EN</button>
-        <div class="w-px h-4 bg-white/20"></div>
-        <button id="lang-tr"
-            class="lang-btn-tr flex items-center gap-1.5 hover:text-purple-400 transition-colors text-xs font-bold text-gray-300 px-1"
-            onclick="changeLanguage('tr')">🇹🇷 TR</button>
-    </div>
-
     <div id="home-view" class="h-full w-full flex flex-col relative z-20 overflow-y-auto">
+        <div class="home-toolbar absolute top-6 right-6 md:top-8 md:right-10 z-50 flex items-center justify-center gap-2 px-3 py-1.5 rounded-xl bg-black/40 backdrop-blur-md border border-white/10 shadow-lg">
+            <button id="btn-device-mode" onclick="openDeviceModeModal()"
+                class="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-300 hover:bg-purple-500/20 transition-all text-xs font-semibold"
+                title="Device &amp; Connection Mode">
+                <span id="mode-status-dot" class="w-2 h-2 rounded-full bg-green-400"></span>
+                <span id="mode-status-text">PC Server</span>
+                <i class="fa-solid fa-sliders text-[10px] text-purple-400"></i>
+            </button>
+            <div id="divider-purge-vram-home" class="w-px h-4 bg-white/20"></div>
+            <button id="btn-purge-vram-home" onclick="purgeVram()"
+                class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-500/10 border border-red-500/20 text-red-300 hover:bg-red-500/20 transition-all text-xs font-semibold"
+                title="Purge VRAM &amp; Memory">
+                <i class="fa-solid fa-broom text-[11px] text-red-400"></i>
+                <span data-i18n="btn_purge_vram">Purge VRAM</span>
+            </button>
+            <div id="divider-ai-manage" class="w-px h-4 bg-white/20"></div>
+            <button id="btn-ai-manage" onclick="openAiSetupModal()"
+                class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 hover:bg-indigo-500/20 transition-all text-xs font-semibold"
+                title="AI Models &amp; Storage">
+                <i class="fa-solid fa-brain text-[11px] text-indigo-400"></i>
+                <span data-i18n="btn_ai_models">AI Models</span>
+            </button>
+            <div class="w-px h-4 bg-white/20"></div>
+            <button id="lang-en"
+                class="lang-btn-en flex items-center gap-1.5 hover:text-purple-400 transition-colors text-xs font-bold text-gray-300 px-1"
+                onclick="changeLanguage('en')">🇬🇧 EN</button>
+            <div class="w-px h-4 bg-white/20"></div>
+            <button id="lang-tr"
+                class="lang-btn-tr flex items-center gap-1.5 hover:text-purple-400 transition-colors text-xs font-bold text-gray-300 px-1"
+                onclick="changeLanguage('tr')">🇹🇷 TR</button>
+        </div>
+
         <!-- Hero Section -->
         <div class="flex flex-col items-center justify-center pt-24 pb-16 px-6 text-center">
             <h1 class="text-5xl md:text-6xl font-extrabold tracking-tight mb-6 relative z-20"
@@ -350,8 +350,11 @@
 
     <!-- ═══ APP VIEW ═══════════════════════════════════════════ -->
     <div id="app-view" class="h-full w-full flex relative z-10 hidden">
+        <!-- Mobile Sidebar Backdrop -->
+        <div id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
+
         <!-- ═══ SIDEBAR ═══════════════════════════════════════════ -->
-        <aside class="sidebar w-72 flex flex-col py-8 px-5 shrink-0 z-10 relative">
+        <aside id="app-sidebar" class="sidebar w-72 flex flex-col py-8 px-5 shrink-0 z-10 relative overflow-y-auto">
 
             <!-- Logo -->
             <button id="btn-go-home"
@@ -371,60 +374,60 @@
                 data-i18n="sidebar_tools">Tools</p>
 
             <!-- Nav items -->
-            <nav class="flex flex-col gap-1">
-                <div class="sidebar-item" data-tool="converter">
+            <nav class="flex flex-col gap-1" aria-label="Tools">
+                <div class="sidebar-item" data-tool="converter" role="button" tabindex="0">
                     <i class="fa-solid fa-arrows-rotate icon text-purple-400"></i>
                     <span data-i18n="menu_converter">Media Converter</span>
                 </div>
-                <div class="sidebar-item" data-tool="bgremover">
+                <div class="sidebar-item" data-tool="bgremover" role="button" tabindex="0">
                     <i class="fa-solid fa-wand-magic-sparkles icon text-purple-400"></i>
                     <span data-i18n="menu_bgremover">Background Remover</span>
                 </div>
-                <div class="sidebar-item" data-tool="magic-eraser">
+                <div class="sidebar-item" data-tool="magic-eraser" role="button" tabindex="0">
                     <i class="fa-solid fa-eraser icon text-purple-400"></i>
                     <span data-i18n="menu_magic_eraser">Magic Eraser</span>
                 </div>
-                <div class="sidebar-item" data-tool="upscaler">
+                <div class="sidebar-item" data-tool="upscaler" role="button" tabindex="0">
                     <i class="fa-solid fa-magnifying-glass-plus icon text-purple-400"></i>
                     <span data-i18n="menu_upscaler">Resolution Upscaler</span>
                 </div>
-                <div class="sidebar-item" data-tool="videodownloader">
+                <div class="sidebar-item" data-tool="videodownloader" role="button" tabindex="0">
                     <i class="fa-solid fa-cloud-arrow-down icon text-purple-400"></i>
                     <span data-i18n="menu_videodownloader">Video Downloader</span>
                 </div>
-                <div class="sidebar-item" data-tool="filevault">
+                <div class="sidebar-item" data-tool="filevault" role="button" tabindex="0">
                     <i class="fa-solid fa-lock icon text-purple-400"></i>
                     <span data-i18n="menu_filevault">Vault Creator</span>
                 </div>
-                <div class="sidebar-item" data-tool="separator">
+                <div class="sidebar-item" data-tool="separator" role="button" tabindex="0">
                     <i class="fa-solid fa-music icon text-rose-400"></i>
                     <span data-i18n="menu_separator">Vocal Separator</span>
                 </div>
-                <div class="sidebar-item" data-tool="transcriber">
+                <div class="sidebar-item" data-tool="transcriber" role="button" tabindex="0">
                     <i class="fa-solid fa-closed-captioning icon text-cyan-400"></i>
                     <span data-i18n="menu_transcriber">AI Transcriber</span>
                 </div>
-                <div class="sidebar-item" data-tool="metadata">
+                <div class="sidebar-item" data-tool="metadata" role="button" tabindex="0">
                     <i class="fa-solid fa-shield-halved icon text-teal-400"></i>
                     <span data-i18n="menu_metadata">EXIF Cleaner</span>
                 </div>
-                <div class="sidebar-item" data-tool="animator">
+                <div class="sidebar-item" data-tool="animator" role="button" tabindex="0">
                     <i class="fa-solid fa-film icon text-orange-400"></i>
                     <span data-i18n="menu_animator">Video to GIF</span>
                 </div>
-                <div class="sidebar-item" data-tool="subtitles">
+                <div class="sidebar-item" data-tool="subtitles" role="button" tabindex="0">
                     <i class="fa-solid fa-closed-captioning icon text-indigo-400"></i>
                     <span data-i18n="menu_subtitles">Subtitle Burner</span>
                 </div>
-                <div class="sidebar-item" data-tool="pdftools">
+                <div class="sidebar-item" data-tool="pdftools" role="button" tabindex="0">
                     <i class="fa-solid fa-file-pdf icon text-red-400"></i>
                     <span data-i18n="menu_pdftools">PDF Toolkit</span>
                 </div>
-                <div class="sidebar-item" data-tool="audiofx">
+                <div class="sidebar-item" data-tool="audiofx" role="button" tabindex="0">
                     <i class="fa-solid fa-sliders icon text-emerald-400"></i>
                     <span data-i18n="menu_audiofx">Audio Effects</span>
                 </div>
-                <div class="sidebar-item" data-tool="noisecleaner">
+                <div class="sidebar-item" data-tool="noisecleaner" role="button" tabindex="0">
                     <i class="fa-solid fa-wave-square icon text-sky-400"></i>
                     <span data-i18n="menu_noisecleaner">Noise Cleaner</span>
                 </div>
@@ -434,7 +437,7 @@
             <div class="mt-auto px-3 pt-6 border-t border-white/5 flex flex-col gap-4">
                 <button id="btn-sync-update"
                     class="w-full py-2.5 rounded-xl font-bold text-white bg-white/5 border border-white/10 hover:bg-gradient-to-r hover:from-purple-600 hover:to-amber-500 hover:border-transparent transition-all flex items-center justify-center gap-2 text-sm">
-                    <i class="fa-solid fa-arrows-rotate"></i> <span data-i18n="btn_sync_update">🔄 Sistemi Güncelle
+                    <i class="fa-solid fa-arrows-rotate"></i> <span data-i18n="btn_sync_update">🔄 Update System
                         (Sync)</span>
                 </button>
                 <div class="flex items-center gap-2 text-xs text-gray-600 justify-center">
@@ -445,17 +448,22 @@
         </aside>
 
         <!-- ═══ MAIN CONTENT ═══════════════════════════════════════ -->
-        <main class="flex-1 flex flex-col z-10 relative overflow-y-auto">
+        <main class="flex-1 flex flex-col z-10 relative overflow-y-auto min-w-0">
 
             <!-- Top bar -->
             <header class="flex items-center justify-between px-10 py-6 border-b border-white/5">
-                <div>
-                    <h2 class="text-xl font-semibold tracking-tight" id="page-title" data-i18n="welcome_title">Welcome
-                    </h2>
-                    <p class="text-sm text-gray-500 mt-0.5" id="page-subtitle" data-i18n="welcome_subtitle">Select a
-                        tool from the left menu to start</p>
+                <div class="flex items-center gap-3 min-w-0">
+                    <button id="btn-mobile-sidebar" type="button" class="mobile-sidebar-toggle" aria-label="Toggle tools menu" aria-expanded="false">
+                        <i class="fa-solid fa-bars"></i>
+                    </button>
+                    <div class="min-w-0">
+                        <h2 class="text-xl font-semibold tracking-tight truncate" id="page-title" data-i18n="welcome_title">Welcome
+                        </h2>
+                        <p class="text-sm text-gray-500 mt-0.5 truncate" id="page-subtitle" data-i18n="welcome_subtitle">Select a
+                            tool from the left menu to start</p>
+                    </div>
                 </div>
-                <div class="flex items-center gap-3">
+                <div class="flex items-center gap-3 shrink-0">
                     <!-- Language Selector (App View) -->
                     <div class="flex items-center gap-1 px-2 py-1 rounded-xl bg-black/40 border border-white/10 text-xs shadow-sm">
                         <button class="lang-btn-en px-1.5 py-0.5 rounded transition-colors text-xs font-bold text-gray-400 hover:text-purple-300"
@@ -466,9 +474,9 @@
                     </div>
                     <button id="btn-purge-vram" onclick="purgeVram()"
                         class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-300 hover:bg-red-500/20 hover:border-red-500/40 transition-all text-xs font-semibold shadow-sm"
-                        title="VRAM & Bellek Boşalt">
+                        title="Purge VRAM &amp; Memory">
                         <i class="fa-solid fa-broom text-red-400"></i>
-                        <span data-i18n="btn_purge_vram">VRAM Boşalt</span>
+                        <span data-i18n="btn_purge_vram">Purge VRAM</span>
                     </button>
                     <div class="spinner" id="spinner"></div>
                 </div>
@@ -497,7 +505,7 @@
                 <div class="w-full max-w-6xl mx-auto flex flex-col gap-6 h-full min-h-[700px]">
                     <!-- Upper: Drag & Drop Area -->
                     <div class="w-full glass p-1 rounded-3xl shrink-0">
-                        <div class="drop-zone" id="drop-zone-universal">
+                        <div class="drop-zone" id="drop-zone-universal" role="button" tabindex="0">
                             <input type="file" id="file-input-universal" class="hidden" />
 
                             <div class="drop-zone-icon">
@@ -508,7 +516,7 @@
                                 data-i18n="drop_file_here">Drop Your File Here</p>
                             <p class="text-sm text-gray-500">
                                 <span data-i18n="drop_or_click">or click to <span
-                                        class="text-purple-400 font-medium cursor-pointer hover:underline text-md">browse</span></span>
+                                        class="text-purple-400 font-medium cursor-pointer hover:underline">browse</span></span>
                             </p>
 
                             <div class="file-info" id="info-universal">
@@ -574,7 +582,7 @@
 
                     <!-- Drop Zone (Visible initially) -->
                     <div class="w-full glass p-1 rounded-3xl" id="magic-drop-container">
-                        <div class="drop-zone" id="drop-zone-magic">
+                        <div class="drop-zone" id="drop-zone-magic" role="button" tabindex="0">
                             <input type="file" id="file-input-magic" accept="image/*" class="hidden" />
                             <div class="drop-zone-icon"><i class="fa-solid fa-eraser"></i></div>
                             <p class="text-xl font-bold text-gray-200 mb-2" data-i18n="drop_image_here">Drop Your Image
@@ -589,12 +597,12 @@
                     <div id="magic-editor-container" class="w-full hidden flex-col items-center gap-6">
 
                         <!-- Controls -->
-                        <div class="w-full glass p-4 rounded-2xl flex items-center justify-between gap-6">
+                        <div class="w-full glass p-4 rounded-2xl flex items-center justify-between gap-6 flex-wrap">
                             <!-- Brush Size Slider -->
                             <div class="flex items-center gap-4 flex-1">
                                 <i class="fa-solid fa-paint-brush text-gray-400"></i>
-                                <span class="text-sm text-gray-300 font-semibold whitespace-nowrap"
-                                    data-i18n="brush_size">Brush: </span><span
+                                <span class="text-sm text-gray-300 font-semibold whitespace-nowrap"><span
+                                    data-i18n="brush_size">Brush:</span> <span
                                     id="magic-brush-size-val">30</span>px</span>
                                 <input type="range" id="magic-brush-slider" min="5" max="100" value="30"
                                     class="w-full h-2 bg-white/10 rounded-lg appearance-none cursor-pointer accent-purple-500 transition-all hover:bg-white/20">
@@ -638,7 +646,7 @@
 
                     <!-- Drop Zone -->
                     <div class="w-full glass p-1 rounded-3xl" id="upscale-drop-container">
-                        <div class="drop-zone" id="drop-zone-upscale">
+                        <div class="drop-zone" id="drop-zone-upscale" role="button" tabindex="0">
                             <input type="file" id="file-input-upscale" accept="image/*" class="hidden" />
                             <div class="drop-zone-icon"><i class="fa-solid fa-image"></i></div>
                             <p class="text-xl font-bold text-gray-200 mb-2" data-i18n="drop_image_here">Drop Your Image
@@ -649,7 +657,7 @@
 
                             <!-- Process Preview -->
                             <div class="file-info hidden" id="info-upscale">
-                                <i class="fa-solid fa-image file-info-icon" style="color: var(--color-purple-400);"></i>
+                                <i class="fa-solid fa-image file-info-icon text-purple-400"></i>
                                 <div class="flex-1 text-left">
                                     <p class="file-info-name" id="info-upscale-name">—</p>
                                     <p class="file-info-size" id="info-upscale-size">—</p>
@@ -687,21 +695,21 @@
                                 </button>
                             </div>
 
-                            <h3 class="text-sm font-semibold text-gray-300 pt-2 border-t border-white/5"><i class="fa-solid fa-microchip text-purple-400 mr-2"></i><span>AI Processing Engine</span></h3>
+                            <h3 class="text-sm font-semibold text-gray-300 pt-2 border-t border-white/5"><i class="fa-solid fa-microchip text-purple-400 mr-2"></i><span data-i18n="upscale_engine_title">AI Processing Engine</span></h3>
 
                             <div class="grid grid-cols-2 gap-4">
                                 <button type="button"
                                     class="upscale-model-btn w-full text-left px-5 py-3 rounded-xl border-2 border-transparent bg-black/40 hover:bg-black/60 transition-all flex flex-col gap-1 ring-2 ring-purple-500 text-white"
                                     data-model="general">
-                                    <span class="font-bold text-sm"><i class="fa-solid fa-camera text-purple-400 mr-2"></i>Photo &amp; Realistic</span>
+                                    <span class="font-bold text-sm"><i class="fa-solid fa-camera text-purple-400 mr-2"></i><span data-i18n="upscale_model_photo">Photo &amp; Realistic</span></span>
                                     <span class="text-xs text-gray-400">RealESRGAN x4plus</span>
                                 </button>
 
                                 <button type="button"
                                     class="upscale-model-btn w-full text-left px-5 py-3 rounded-xl border-2 border-white/5 bg-white/5 hover:bg-white/10 transition-all flex flex-col gap-1 text-gray-300 group"
                                     data-model="anime">
-                                    <span class="font-bold text-sm"><i class="fa-solid fa-palette text-gray-500 group-hover:text-purple-400 mr-2 transition-colors"></i>Anime &amp; Digital Art</span>
-                                    <span class="text-xs text-gray-500">Fast Anime 6B (Crisp lines)</span>
+                                    <span class="font-bold text-sm"><i class="fa-solid fa-palette text-gray-500 group-hover:text-purple-400 mr-2 transition-colors"></i><span data-i18n="upscale_model_anime">Anime &amp; Digital Art</span></span>
+                                    <span class="text-xs text-gray-500" data-i18n="upscale_model_anime_desc">Fast Anime 6B (Crisp lines)</span>
                                 </button>
                             </div>
                         </div>
@@ -739,7 +747,7 @@
 
                 <!-- Drop Zone -->
                 <div class="w-full max-w-2xl glass p-1 mx-auto">
-                    <div class="drop-zone" id="drop-zone-bg">
+                    <div class="drop-zone" id="drop-zone-bg" role="button" tabindex="0">
                         <input type="file" id="file-input-bg" accept="image/*" class="hidden" />
 
                         <div class="drop-zone-icon">
@@ -882,7 +890,7 @@
                     <!-- Video Preview -->
                     <div class="video-preview-container">
                         <div class="video-thumbnail-wrap">
-                            <img id="video-thumbnail" src="" alt="Thumbnail" />
+                            <img id="video-thumbnail" src="" alt="Thumbnail" referrerpolicy="no-referrer" />
                             <div class="video-duration-badge" id="video-duration"></div>
                         </div>
                         <div class="video-meta">
@@ -964,7 +972,7 @@
                     <!-- Drop Zone -->
                     <div class="w-full glass p-1 rounded-3xl" id="vault-drop-container">
                         <div class="drop-zone cursor-pointer hover:border-purple-500/50 transition-colors"
-                            id="drop-zone-vault">
+                            id="drop-zone-vault" role="button" tabindex="0">
                             <input type="file" id="file-input-vault-multi" multiple class="hidden" />
                             <input type="file" id="file-input-vault-dir" webkitdirectory directory multiple
                                 class="hidden" />
@@ -1023,7 +1031,7 @@
             <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-separator">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-rose-500/40 transition-colors cursor-pointer"
-                        id="drop-zone-separator">
+                        id="drop-zone-separator" role="button" tabindex="0">
                         <input type="file" id="file-input-separator" class="hidden" accept="audio/*,video/*" />
                         <div class="w-16 h-16 rounded-2xl bg-rose-500/10 flex items-center justify-center mb-4 text-rose-400">
                             <i class="fa-solid fa-music text-3xl"></i>
@@ -1060,7 +1068,7 @@
             <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-transcriber">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-cyan-500/40 transition-colors cursor-pointer"
-                        id="drop-zone-transcriber">
+                        id="drop-zone-transcriber" role="button" tabindex="0">
                         <input type="file" id="file-input-transcriber" class="hidden" accept="audio/*,video/*" />
                         <div class="w-16 h-16 rounded-2xl bg-cyan-500/10 flex items-center justify-center mb-4 text-cyan-400">
                             <i class="fa-solid fa-closed-captioning text-3xl"></i>
@@ -1119,7 +1127,7 @@
             <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-metadata">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-teal-500/40 transition-colors cursor-pointer"
-                        id="drop-zone-metadata">
+                        id="drop-zone-metadata" role="button" tabindex="0">
                         <input type="file" id="file-input-metadata" class="hidden" accept="image/*" />
                         <div class="w-16 h-16 rounded-2xl bg-teal-500/10 flex items-center justify-center mb-4 text-teal-400">
                             <i class="fa-solid fa-shield-halved text-3xl"></i>
@@ -1157,7 +1165,7 @@
             <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-animator">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-orange-500/40 transition-colors cursor-pointer"
-                        id="drop-zone-animator">
+                        id="drop-zone-animator" role="button" tabindex="0">
                         <input type="file" id="file-input-animator" class="hidden" accept="video/*" />
                         <div class="w-16 h-16 rounded-2xl bg-orange-500/10 flex items-center justify-center mb-4 text-orange-400">
                             <i class="fa-solid fa-film text-3xl"></i>
@@ -1215,7 +1223,7 @@
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
                         <!-- Video File Drop Zone -->
                         <div class="drop-zone w-full p-8 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-indigo-500/40 transition-colors cursor-pointer"
-                            id="drop-zone-subtitles-video">
+                            id="drop-zone-subtitles-video" role="button" tabindex="0">
                             <input type="file" id="file-input-subtitles-video" class="hidden" accept="video/*" />
                             <div class="w-14 h-14 rounded-2xl bg-indigo-500/10 flex items-center justify-center mb-3 text-indigo-400">
                                 <i class="fa-solid fa-video text-2xl"></i>
@@ -1233,7 +1241,7 @@
 
                         <!-- Subtitle File Drop Zone -->
                         <div class="drop-zone w-full p-8 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-indigo-500/40 transition-colors cursor-pointer"
-                            id="drop-zone-subtitles-sub">
+                            id="drop-zone-subtitles-sub" role="button" tabindex="0">
                             <input type="file" id="file-input-subtitles-sub" class="hidden" accept=".srt,.vtt,.ass" />
                             <div class="w-14 h-14 rounded-2xl bg-indigo-500/10 flex items-center justify-center mb-3 text-indigo-400">
                                 <i class="fa-solid fa-closed-captioning text-2xl"></i>
@@ -1264,10 +1272,10 @@
                             <div>
                                 <label class="text-xs font-semibold uppercase tracking-wider text-gray-400 block mb-2" data-i18n="sub_fontcolor_label">Yazı Rengi</label>
                                 <select id="sub-fontcolor" class="w-full bg-black/30 border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-indigo-500">
-                                    <option value="&H00FFFFFF" selected data-i18n="sub_color_white">⚪ Beyaz (Klasik)</option>
-                                    <option value="&H0000FFFF" data-i18n="sub_color_yellow">🟡 Sarı (Sinematik)</option>
-                                    <option value="&H00FFFF00" data-i18n="sub_color_cyan">🔵 Camgöbeği (Cyan)</option>
-                                    <option value="&H0000FF00" data-i18n="sub_color_green">🟢 Açık Yeşil</option>
+                                    <option value="white" selected data-i18n="sub_color_white">⚪ Beyaz (Klasik)</option>
+                                    <option value="yellow" data-i18n="sub_color_yellow">🟡 Sarı (Sinematik)</option>
+                                    <option value="cyan" data-i18n="sub_color_cyan">🔵 Camgöbeği (Cyan)</option>
+                                    <option value="green" data-i18n="sub_color_green">🟢 Açık Yeşil</option>
                                 </select>
                             </div>
                         </div>
@@ -1298,7 +1306,7 @@
                     <!-- Panel 1: Merge -->
                     <div id="panel-pdf-merge" class="w-full flex flex-col gap-4">
                         <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-red-500/40 transition-colors cursor-pointer"
-                            id="drop-zone-pdf-merge">
+                            id="drop-zone-pdf-merge" role="button" tabindex="0">
                             <input type="file" id="file-input-pdf-merge" class="hidden" accept=".pdf" multiple />
                             <div class="w-16 h-16 rounded-2xl bg-red-500/10 flex items-center justify-center mb-4 text-red-400">
                                 <i class="fa-solid fa-copy text-3xl"></i>
@@ -1315,7 +1323,7 @@
                     <!-- Panel 2: Split -->
                     <div id="panel-pdf-split" class="w-full hidden flex flex-col gap-4">
                         <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-red-500/40 transition-colors cursor-pointer"
-                            id="drop-zone-pdf-split">
+                            id="drop-zone-pdf-split" role="button" tabindex="0">
                             <input type="file" id="file-input-pdf-split" class="hidden" accept=".pdf" />
                             <div class="w-16 h-16 rounded-2xl bg-red-500/10 flex items-center justify-center mb-4 text-red-400">
                                 <i class="fa-solid fa-scissors text-3xl"></i>
@@ -1345,7 +1353,7 @@
                     <!-- Panel 3: Extract Text -->
                     <div id="panel-pdf-text" class="w-full hidden flex flex-col gap-4">
                         <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-red-500/40 transition-colors cursor-pointer"
-                            id="drop-zone-pdf-text">
+                            id="drop-zone-pdf-text" role="button" tabindex="0">
                             <input type="file" id="file-input-pdf-text" class="hidden" accept=".pdf" />
                             <div class="w-16 h-16 rounded-2xl bg-red-500/10 flex items-center justify-center mb-4 text-red-400">
                                 <i class="fa-solid fa-file-lines text-3xl"></i>
@@ -1387,7 +1395,7 @@
             <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-audiofx">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-emerald-500/40 transition-colors cursor-pointer"
-                        id="drop-zone-audiofx">
+                        id="drop-zone-audiofx" role="button" tabindex="0">
                         <input type="file" id="file-input-audiofx" class="hidden" accept="audio/*,video/*" />
                         <div class="w-16 h-16 rounded-2xl bg-emerald-500/10 flex items-center justify-center mb-4 text-emerald-400">
                             <i class="fa-solid fa-sliders text-3xl"></i>
@@ -1414,11 +1422,11 @@
                                 <button type="button" id="btn-preset-nightcore" class="py-2.5 px-3 rounded-xl border border-white/10 bg-white/5 hover:bg-emerald-500/20 hover:border-emerald-500 text-xs font-bold text-gray-200 transition-all">
                                     🐿️ Nightcore
                                 </button>
-                                <button type="button" id="btn-preset-fast" class="py-2.5 px-3 rounded-xl border border-white/10 bg-white/5 hover:bg-emerald-500/20 hover:border-emerald-500 text-xs font-bold text-gray-200 transition-all">
-                                    ⚡ 1.25x Hızlı
+                                <button type="button" id="btn-preset-fast" class="py-2.5 px-3 rounded-xl border border-white/10 bg-white/5 hover:bg-emerald-500/20 hover:border-emerald-500 text-xs font-bold text-gray-200 transition-all" data-i18n="fx_preset_fast_btn">
+                                    ⚡ 1.25x Fast
                                 </button>
-                                <button type="button" id="btn-preset-reset" class="py-2.5 px-3 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-bold text-gray-400 transition-all">
-                                    🔄 Standart (1.0x)
+                                <button type="button" id="btn-preset-reset" class="py-2.5 px-3 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-xs font-bold text-gray-400 transition-all" data-i18n="fx_preset_reset_btn">
+                                    🔄 Standard (1.0x)
                                 </button>
                             </div>
                         </div>
@@ -1480,7 +1488,7 @@
             <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-noisecleaner">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-sky-500/40 transition-colors cursor-pointer"
-                        id="drop-zone-noisecleaner">
+                        id="drop-zone-noisecleaner" role="button" tabindex="0">
                         <input type="file" id="file-input-noisecleaner" class="hidden" accept="audio/*,video/*" />
                         <div class="w-16 h-16 rounded-2xl bg-sky-500/10 flex items-center justify-center mb-4 text-sky-400">
                             <i class="fa-solid fa-wave-square text-3xl"></i>
@@ -1537,21 +1545,27 @@
     </div> <!-- /#app-view -->
 
     <!-- ═══ UPDATE MODAL ══════════════════════════════════════ -->
-    <div id="update-modal"
-        class="fixed inset-0 z-[9999] hidden flex items-center justify-center bg-black/80 backdrop-blur-sm">
+    <div id="update-modal" role="dialog" aria-modal="true" aria-labelledby="update-modal-title"
+        class="fixed inset-0 z-[9999] hidden flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
         <div
-            class="glass p-8 rounded-3xl max-w-md w-full mx-4 text-center transform shadow-[0_0_50px_rgba(168,85,247,0.3)] border border-purple-500/30">
+            class="glass p-8 rounded-3xl max-w-md w-full mx-4 text-center transform shadow-[0_0_50px_rgba(168,85,247,0.3)] border border-purple-500/30 relative">
+            <button type="button" onclick="closeUpdateModal()" aria-label="Close"
+                class="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white flex items-center justify-center transition-colors">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
             <div class="w-20 h-20 mx-auto rounded-full bg-green-500/20 flex items-center justify-center mb-6">
                 <i class="fa-solid fa-check text-4xl text-green-400"></i>
             </div>
-            <h2 class="text-2xl font-bold text-white mb-4" data-i18n="update_success_title">Güncelleme Tamamlandı!</h2>
-            <p class="text-gray-300 text-sm leading-relaxed mb-8" data-i18n="update_success_desc">Değişikliklerin aktif
-                olması için lütfen siyah ekranı (terminali) kapatıp uygulamayı yeniden başlatın.</p>
+            <h2 id="update-modal-title" class="text-2xl font-bold text-white mb-4" data-i18n="update_success_title">Update Complete!</h2>
+            <p class="text-gray-300 text-sm leading-relaxed mb-8" data-i18n="update_success_desc">Please close the black screen (terminal) and restart the application for the changes to take effect.</p>
+            <button type="button" onclick="closeUpdateModal()"
+                class="px-6 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-sm transition-all"
+                data-i18n="btn_close">Close</button>
         </div>
     </div>
 
     <!-- ═══ DEVICE / CONNECTION MODE MODAL ═══════════════════════ -->
-    <div id="device-mode-modal"
+    <div id="device-mode-modal" role="dialog" aria-modal="true" aria-labelledby="device-modal-title"
         class="fixed inset-0 z-[9999] hidden flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
         <div class="glass p-6 md:p-8 rounded-3xl max-w-lg w-full text-left shadow-[0_0_50px_rgba(168,85,247,0.25)] border border-purple-500/30">
             <div class="flex items-center justify-between pb-4 mb-6 border-b border-white/10">
@@ -1560,11 +1574,11 @@
                         <i class="fa-solid fa-mobile-screen-button text-xl"></i>
                     </div>
                     <div>
-                        <h2 class="text-xl font-bold text-white" data-i18n="device_modal_title">Çalışma Modu & Mobil Bağlantı</h2>
+                        <h2 id="device-modal-title" class="text-xl font-bold text-white" data-i18n="device_modal_title">Çalışma Modu & Mobil Bağlantı</h2>
                         <p class="text-xs text-gray-400" data-i18n="device_modal_subtitle">Mobil cihaz ve masaüstü bağlantı yapılandırması</p>
                     </div>
                 </div>
-                <button onclick="closeDeviceModeModal()" class="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white flex items-center justify-center transition-colors">
+                <button type="button" onclick="closeDeviceModeModal()" aria-label="Close" class="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white flex items-center justify-center transition-colors">
                     <i class="fa-solid fa-xmark"></i>
                 </button>
             </div>
@@ -1614,7 +1628,7 @@
                         </button>
                     </div>
                     <div id="connection-status-msg" class="mt-2 text-xs text-gray-400 flex items-center gap-2">
-                        <span class="w-2 h-2 rounded-full bg-yellow-400"></span> Durum kontrol ediliyor...
+                        <span class="w-2 h-2 rounded-full bg-yellow-400"></span> <span data-i18n="status_checking">Checking status...</span>
                     </div>
                 </div>
 
@@ -1624,17 +1638,17 @@
                     </div>
                     <p class="text-gray-300" data-i18n="desc_mobile_qr">Aynı Wi-Fi ağındaki telefonunuzun tarayıcısına bu adresi yazın:</p>
                     <div class="flex items-center justify-between bg-black/40 px-3 py-2 rounded-xl border border-purple-500/30">
-                        <code id="display-lan-url" class="font-mono text-amber-300 text-xs">Yükleniyor...</code>
-                        <button onclick="copyLanUrl()" class="text-purple-400 hover:text-purple-200 transition-colors">
+                        <code id="display-lan-url" class="font-mono text-amber-300 text-xs" data-i18n="loading">Loading...</code>
+                        <button type="button" onclick="copyLanUrl()" aria-label="Copy URL" class="text-purple-400 hover:text-purple-200 transition-colors">
                             <i class="fa-regular fa-copy"></i>
                         </button>
                     </div>
-                    <div id="lan-pairing-qr" class="hidden self-start bg-white p-2 rounded-xl" title="Telefonla tarayın"></div>
+                    <div id="lan-pairing-qr" class="hidden self-start bg-white p-2 rounded-xl" title="Scan with phone"></div>
                     <p id="lan-access-status" class="text-gray-400"></p>
                     <div class="flex gap-2 flex-wrap">
-                        <button id="btn-toggle-lan" onclick="toggleLanAccess()" class="hidden px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-xs font-bold transition-colors"></button>
-                        <button id="btn-android-server" onclick="window.GToolboxAndroid &amp;&amp; GToolboxAndroid.openServerSettings()" class="hidden px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-xs font-bold transition-colors">Sunucuyu değiştir</button>
-                        <button id="btn-rotate-token" onclick="rotateLanToken()" class="hidden px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-bold transition-colors">Eşleştirme anahtarını yenile</button>
+                        <button id="btn-toggle-lan" type="button" onclick="toggleLanAccess()" class="hidden px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-xs font-bold transition-colors"></button>
+                        <button id="btn-android-server" type="button" onclick="window.GToolboxAndroid &amp;&amp; GToolboxAndroid.openServerSettings()" class="hidden px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-xs font-bold transition-colors" data-i18n="btn_change_server">Change server</button>
+                        <button id="btn-rotate-token" type="button" onclick="rotateLanToken()" class="hidden px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-bold transition-colors" data-i18n="btn_rotate_token">Rotate pairing key</button>
                     </div>
                 </div>
             </div>
@@ -1664,19 +1678,19 @@
     </div>
 
     <!-- ═══ WINDOWS AI SETUP / INTEGRITY MODAL ════════════════════════ -->
-    <div id="ai-setup-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
-        <div class="bg-gray-950 border border-purple-500/40 rounded-3xl max-w-lg w-full p-6 shadow-[0_0_50px_rgba(168,85,247,0.25)] relative animate-fade-in text-white">
+    <div id="ai-setup-modal" role="dialog" aria-modal="true" aria-labelledby="ai-setup-title" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
+        <div class="bg-gray-950 border border-purple-500/40 rounded-3xl max-w-lg w-full p-6 shadow-[0_0_50px_rgba(168,85,247,0.25)] relative text-white">
             <div class="flex items-center justify-between mb-4 pb-3 border-b border-white/10">
                 <div class="flex items-center gap-3">
                     <div class="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-400 flex items-center justify-center text-lg">
                         <i class="fa-solid fa-wand-magic-sparkles"></i>
                     </div>
                     <div>
-                        <h3 class="text-base font-extrabold" data-i18n="ai_setup_title">AI Models Setup</h3>
+                        <h3 id="ai-setup-title" class="text-base font-extrabold" data-i18n="ai_setup_title">AI Models Setup</h3>
                         <p class="text-xs text-gray-400" data-i18n="ai_setup_subtitle">G-Toolbox Local AI Models</p>
                     </div>
                 </div>
-                <button onclick="closeAiSetupModal(true)" class="text-gray-400 hover:text-white transition-colors p-1">
+                <button type="button" onclick="closeAiSetupModal(true)" aria-label="Close" class="text-gray-400 hover:text-white transition-colors p-1">
                     <i class="fa-solid fa-xmark text-lg"></i>
                 </button>
             </div>
@@ -1689,22 +1703,26 @@
                 <div class="bg-black/40 border border-white/10 rounded-2xl p-4 space-y-2.5 text-xs">
                     <div class="flex items-center justify-between">
                         <span class="flex items-center gap-2"><i class="fa-solid fa-image text-purple-400"></i> Real-ESRGAN (4K Upscale)</span>
-                        <span id="badge-ai-realesrgan" class="text-gray-400">Checking...</span>
+                        <span id="badge-ai-realesrgan" class="text-gray-400" data-i18n="checking">Checking...</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="flex items-center gap-2"><i class="fa-solid fa-palette text-pink-400"></i> Real-ESRGAN Anime (4K Anime)</span>
+                        <span id="badge-ai-realesrgan-anime" class="text-gray-400" data-i18n="checking">Checking...</span>
                     </div>
                     <div class="flex items-center justify-between">
                         <span class="flex items-center gap-2"><i class="fa-solid fa-eraser text-amber-400"></i> LaMa Inpainting (Object Remover)</span>
-                        <span id="badge-ai-lama" class="text-gray-400">Checking...</span>
+                        <span id="badge-ai-lama" class="text-gray-400" data-i18n="checking">Checking...</span>
                     </div>
                     <div class="flex items-center justify-between">
                         <span class="flex items-center gap-2"><i class="fa-solid fa-scissors text-teal-400"></i> U2-Net (Background Remover)</span>
-                        <span id="badge-ai-u2net" class="text-gray-400">Checking...</span>
+                        <span id="badge-ai-u2net" class="text-gray-400" data-i18n="checking">Checking...</span>
                     </div>
                 </div>
 
                 <!-- Progress container -->
                 <div id="ai-install-progress-box" class="hidden space-y-2">
                     <div class="flex justify-between text-xs font-semibold">
-                        <span id="ai-install-status-text" class="text-purple-300">Downloading models...</span>
+                        <span id="ai-install-status-text" class="text-purple-300" data-i18n="models_downloading">Downloading models...</span>
                         <span id="ai-install-percent" class="text-purple-400">0%</span>
                     </div>
                     <div class="w-full h-2.5 bg-black/60 rounded-full overflow-hidden border border-white/10">
@@ -1719,11 +1737,11 @@
                         <span id="ai-install-error-desc">Windows Application Control blocked AI dependencies (c10.dll).</span>
                     </div>
                     <div class="flex items-center gap-2 pt-1 flex-wrap">
-                        <button type="button" onclick="restartAsAdmin()" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-black font-bold text-[11px] transition-all flex items-center gap-1.5 shadow-sm">
-                            <i class="fa-solid fa-user-shield"></i> <span>Restart as Administrator</span>
+                        <button id="btn-restart-admin" type="button" onclick="restartAsAdmin()" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-black font-bold text-[11px] transition-all flex items-center gap-1.5 shadow-sm">
+                            <i class="fa-solid fa-user-shield"></i> <span data-i18n="btn_restart_admin">Restart as Administrator</span>
                         </button>
-                        <button type="button" onclick="openSecuritySettings()" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-gray-200 font-medium text-[11px] transition-all flex items-center gap-1.5">
-                            <i class="fa-solid fa-gear"></i> <span>Open Windows Security</span>
+                        <button id="btn-open-security" type="button" onclick="openSecuritySettings()" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-gray-200 font-medium text-[11px] transition-all flex items-center gap-1.5">
+                            <i class="fa-solid fa-gear"></i> <span data-i18n="btn_open_security">Open Windows Security</span>
                         </button>
                     </div>
                 </div>
@@ -1751,14 +1769,14 @@
     </div>
 
     <!-- ═══ MOBILE ONBOARDING MODAL (APK / MOBILE APP) ════════════════ -->
-    <div id="mobile-onboarding-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
-        <div class="bg-gray-950 border border-purple-500/40 rounded-3xl max-w-lg w-full p-6 shadow-[0_0_50px_rgba(168,85,247,0.3)] relative animate-fade-in text-white">
+    <div id="mobile-onboarding-modal" role="dialog" aria-modal="true" aria-labelledby="mobile-onboard-title" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
+        <div class="bg-gray-950 border border-purple-500/40 rounded-3xl max-w-lg w-full p-6 shadow-[0_0_50px_rgba(168,85,247,0.3)] relative text-white">
             <div class="flex items-center gap-3 mb-4 pb-3 border-b border-white/10">
                 <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-purple-600 to-pink-500 text-white flex items-center justify-center text-lg shadow-md">
                     <i class="fa-solid fa-mobile-screen-button"></i>
                 </div>
                 <div>
-                    <h3 class="text-base font-extrabold" data-i18n="mobile_onboard_title">G-Toolbox Mobil Kurulum</h3>
+                    <h3 id="mobile-onboard-title" class="text-base font-extrabold" data-i18n="mobile_onboard_title">G-Toolbox Mobil Kurulum</h3>
                     <p class="text-xs text-gray-400" data-i18n="mobile_onboard_subtitle">Yapay Zeka ve Bağlantı Tercihi</p>
                 </div>
             </div>
