@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -9,7 +10,9 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
+using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace GToolboxLauncher
@@ -31,7 +34,7 @@ namespace GToolboxLauncher
                 try
                 {
                     string init = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "gtoolbox", "__init__.py");
-                    var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(init), "__version__\\s*=\\s*\"([0-9.]+)\"");
+                    var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(init), "__version__\\s*=\\s*['\"]([0-9.]+)['\"]");
                     if (m.Success) _version = m.Groups[1].Value;
                 }
                 catch { }
@@ -40,16 +43,63 @@ namespace GToolboxLauncher
         }
 
         public static string Label { get { return Version.Length > 0 ? "v" + Version : ""; } }
+
+        /// <summary>Writable data/log directory (respects GTOOLBOX_DATA_DIR, defaults to baseDir).</summary>
+        public static string GetDataDir(string baseDir)
+        {
+            string envDir = Environment.GetEnvironmentVariable("GTOOLBOX_DATA_DIR");
+            if (!string.IsNullOrWhiteSpace(envDir))
+            {
+                string trimmed = envDir.Trim();
+                if (trimmed.StartsWith("~") && (trimmed.Length == 1 || trimmed[1] == '\\' || trimmed[1] == '/'))
+                {
+                    string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    if (!string.IsNullOrEmpty(home))
+                    {
+                        trimmed = trimmed.Length == 1 ? home : Path.Combine(home, trimmed.Substring(2));
+                    }
+                }
+                try
+                {
+                    Directory.CreateDirectory(trimmed);
+                    return trimmed;
+                }
+                catch { }
+            }
+            return baseDir;
+        }
     }
 
     internal static class SecurityHelper
     {
         // ── Pinned downloads ────────────────────────────────────────────
-        public const string PythonEmbedUrl = "https://www.python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip";
-        public const string PythonEmbedSha256 = "608619f8619075629c9c69f361352a0da6ed7e62f83a0e19c63e0ea32eb7629d";
+        public const string PythonEmbedUrl = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip";
+        public const string PythonEmbedSha256 = "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b";
         public const string PipWheelName = "pip-26.3-py3-none-any.whl";
         public const string PipWheelUrl = "https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-26.3-py3-none-any.whl";
         public const string PipWheelSha256 = "f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13";
+
+        public static void ConfigureTls()
+        {
+            // TLS 1.2 (+1.3 where supported by OS/.NET). Certificate validation stays ON.
+            try
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288;
+            }
+            catch
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            }
+        }
+
+        public static string Sha256String(string value)
+        {
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(value ?? ""));
+                return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+            }
+        }
 
         public static string Sha256File(string path)
         {
@@ -86,7 +136,7 @@ namespace GToolboxLauncher
             public IntPtr pgKnownSubject;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct WINTRUST_DATA
         {
             public uint cbStruct;
@@ -104,7 +154,7 @@ namespace GToolboxLauncher
             public IntPtr pSignatureSettings;
         }
 
-        /// <summary>True if the file has a valid Authenticode signature whose signer is Microsoft Corporation.</summary>
+        /// <summary>True if the file has a valid Authenticode signature whose signer RDN is O=Microsoft Corporation.</summary>
         public static bool IsSignedByMicrosoft(string path)
         {
             Guid action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE"); // WINTRUST_ACTION_GENERIC_VERIFY_V2
@@ -120,7 +170,7 @@ namespace GToolboxLauncher
                 WINTRUST_DATA data = new WINTRUST_DATA();
                 data.cbStruct = (uint)Marshal.SizeOf(typeof(WINTRUST_DATA));
                 data.dwUIChoice = 2;          // WTD_UI_NONE
-                data.fdwRevocationChecks = 0; // WTD_REVOKE_NONE
+                data.fdwRevocationChecks = 1; // WTD_REVOKE_WHOLECHAIN
                 data.dwUnionChoice = 1;       // WTD_CHOICE_FILE
                 data.pFile = pFile;
                 pData = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WINTRUST_DATA)));
@@ -128,8 +178,24 @@ namespace GToolboxLauncher
 
                 if (WinVerifyTrust(IntPtr.Zero, ref action, pData) != 0) return false;
 
-                X509Certificate signer = X509Certificate.CreateFromSignedFile(path);
-                return signer.Subject.Contains("O=Microsoft Corporation");
+                using (X509Certificate baseCert = X509Certificate.CreateFromSignedFile(path))
+                using (X509Certificate2 cert = new X509Certificate2(baseCert))
+                {
+                    string formatted = cert.SubjectName.Format(true);
+                    if (string.IsNullOrEmpty(formatted)) return false;
+
+                    string[] rdns = formatted.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    for (int i = 0; i < rdns.Length; i++)
+                    {
+                        string rdn = rdns[i].Trim();
+                        if (string.Equals(rdn, "O=Microsoft Corporation", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(rdn, "O=\"Microsoft Corporation\"", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
             }
             catch
             {
@@ -161,6 +227,67 @@ namespace GToolboxLauncher
             }
         }
 
+        /// <summary>Quotes a single argument according to Windows CommandLineToArgvW rules.</summary>
+        public static string QuoteWindowsArg(string arg)
+        {
+            if (string.IsNullOrEmpty(arg)) return "\"\"";
+
+            bool needsQuotes = false;
+            for (int i = 0; i < arg.Length; i++)
+            {
+                if (char.IsWhiteSpace(arg[i]) || arg[i] == '"')
+                {
+                    needsQuotes = true;
+                    break;
+                }
+            }
+            if (!needsQuotes) return arg;
+
+            StringBuilder sb = new StringBuilder();
+            sb.Append('"');
+            int backslashes = 0;
+            for (int i = 0; i < arg.Length; i++)
+            {
+                char c = arg[i];
+                if (c == '\\')
+                {
+                    backslashes++;
+                }
+                else if (c == '"')
+                {
+                    sb.Append('\\', backslashes * 2 + 1);
+                    sb.Append('"');
+                    backslashes = 0;
+                }
+                else
+                {
+                    if (backslashes > 0)
+                    {
+                        sb.Append('\\', backslashes);
+                        backslashes = 0;
+                    }
+                    sb.Append(c);
+                }
+            }
+            if (backslashes > 0)
+            {
+                sb.Append('\\', backslashes * 2);
+            }
+            sb.Append('"');
+            return sb.ToString();
+        }
+
+        public static string JoinWindowsArgs(IEnumerable<string> args)
+        {
+            if (args == null) return "";
+            List<string> quoted = new List<string>();
+            foreach (string a in args)
+            {
+                quoted.Add(QuoteWindowsArg(a));
+            }
+            return string.Join(" ", quoted);
+        }
+
         public static bool RestartAsAdministrator(string[] args)
         {
             try
@@ -169,12 +296,14 @@ namespace GToolboxLauncher
                 psi.FileName = Application.ExecutablePath;
                 if (args != null && args.Length > 0)
                 {
-                    psi.Arguments = string.Join(" ", args);
+                    psi.Arguments = JoinWindowsArgs(args);
                 }
                 psi.Verb = "runas";
                 psi.UseShellExecute = true;
-                Process.Start(psi);
-                return true;
+                using (Process p = Process.Start(psi))
+                {
+                    return p != null;
+                }
             }
             catch
             {
@@ -195,7 +324,9 @@ namespace GToolboxLauncher
                     return true;
                 }
 
-                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\X64"))
+                using (Microsoft.Win32.RegistryKey hklm64 = Microsoft.Win32.RegistryKey.OpenBaseKey(
+                    Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64))
+                using (Microsoft.Win32.RegistryKey key = hklm64.OpenSubKey(@"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\X64"))
                 {
                     if (key != null)
                     {
@@ -211,7 +342,6 @@ namespace GToolboxLauncher
 
             return false;
         }
-
     }
 
     // ═════════════════════════════════════════════════════════════════════════
@@ -255,25 +385,8 @@ namespace GToolboxLauncher
         }
     }
 
-    internal class TimeoutWebClient : WebClient
-    {
-        private int _timeoutMs;
-        public TimeoutWebClient(int timeoutMs = 300000) { _timeoutMs = timeoutMs; }
-        protected override WebRequest GetWebRequest(Uri uri)
-        {
-            WebRequest w = base.GetWebRequest(uri);
-            w.Timeout = _timeoutMs;
-            HttpWebRequest http = w as HttpWebRequest;
-            if (http != null)
-            {
-                http.ReadWriteTimeout = _timeoutMs;
-            }
-            return w;
-        }
-    }
-
     // ═════════════════════════════════════════════════════════════════════════
-    // 2. SETUP / DOWNLOAD WIZARD FORM (Portable Python 3.10 & Runtime Engine)
+    // 2. SETUP / DOWNLOAD WIZARD FORM (Portable Python 3.11 & Runtime Engine)
     // ═════════════════════════════════════════════════════════════════════════
     public class SetupForm : Form
     {
@@ -288,10 +401,12 @@ namespace GToolboxLauncher
         private Button btnStart;
         private bool isInstalling = false;
         private string baseDir;
+        private string[] launchArgs;
 
-        public SetupForm(string directory)
+        public SetupForm(string directory, string[] args = null)
         {
             this.baseDir = directory;
+            this.launchArgs = args;
             InitUI();
         }
 
@@ -349,7 +464,7 @@ namespace GToolboxLauncher
 
             // Subtitle (English)
             lblSubtitle = new Label();
-            lblSubtitle.Text = "Zero-Config Setup: Portable Python 3.10 & Core Engine";
+            lblSubtitle.Text = "Zero-Config Setup: Portable Python 3.11 & Core Engine";
             lblSubtitle.Font = new Font("Segoe UI", 9.2f, FontStyle.Regular);
             lblSubtitle.ForeColor = Color.FromArgb(148, 163, 184);
             lblSubtitle.Location = new Point(94, 56);
@@ -432,6 +547,24 @@ namespace GToolboxLauncher
         private void StartInstallation()
         {
             if (isInstalling) return;
+
+            string runtimeDir = Path.Combine(baseDir, "runtime");
+            bool allowReplaceRuntime = false;
+            if (Directory.Exists(runtimeDir))
+            {
+                DialogResult confirm = MessageBox.Show(
+                    "An existing portable runtime folder was found at:\n" + runtimeDir +
+                    "\n\nContinuing will delete this folder (including any previously installed AI packages) and perform a fresh installation.\n\nDo you want to delete and reinstall it?",
+                    "Confirm Runtime Replacement",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (confirm != DialogResult.Yes)
+                {
+                    return;
+                }
+                allowReplaceRuntime = true;
+            }
+
             isInstalling = true;
 
             // Hide buttons and options when download begins
@@ -445,24 +578,25 @@ namespace GToolboxLauncher
 
             Thread worker = new Thread(new ParameterizedThreadStart(RunInstallationWorker));
             worker.IsBackground = true;
-            worker.Start(chkInstallAi.Checked);
+            worker.Start(Tuple.Create(chkInstallAi.Checked, allowReplaceRuntime));
         }
 
         private void RunInstallationWorker(object param)
         {
-            bool installAi = (bool)param;
+            Tuple<bool, bool> options = (Tuple<bool, bool>)param;
+            bool installAi = options.Item1;
+            bool allowReplaceRuntime = options.Item2;
             string runtimeDir = Path.Combine(baseDir, "runtime");
             string zipPath = Path.Combine(baseDir, "python_embed.zip");
 
             try
             {
-                // TLS 1.2 (+1.3 where available). Certificate validation stays ON.
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288;
+                SecurityHelper.ConfigureTls();
 
-                // ── STEP 1: Download Python 3.10.11 Embeddable ZIP ───────
-                UpdateUI("1/5: Downloading Portable Python 3.10.11...", "Fetching official package from python.org (~8.2 MB)...", 0, ProgressBarStyle.Continuous);
+                // ── STEP 1: Download Python 3.11.9 Embeddable ZIP ────────
+                UpdateUI("1/5: Downloading Portable Python 3.11.9...", "Fetching official package from python.org (~10.8 MB)...", 0, ProgressBarStyle.Continuous);
 
-                DownloadFileWithProgress(SecurityHelper.PythonEmbedUrl, zipPath, "1/5: Downloading Portable Python 3.10.11...", 8.2);
+                DownloadFileWithProgress(SecurityHelper.PythonEmbedUrl, zipPath, "1/5: Downloading Portable Python 3.11.9...", 10.8);
                 SecurityHelper.RequireSha256(zipPath, SecurityHelper.PythonEmbedSha256);
 
                 // ── STEP 2: Extract to runtime/ ──────────────────────────
@@ -470,29 +604,33 @@ namespace GToolboxLauncher
 
                 if (Directory.Exists(runtimeDir))
                 {
-                    try { Directory.Delete(runtimeDir, true); } catch { }
+                    if (!allowReplaceRuntime)
+                    {
+                        throw new InvalidOperationException("Existing runtime directory was not confirmed for replacement.");
+                    }
+                    Directory.Delete(runtimeDir, true);
                 }
                 Directory.CreateDirectory(runtimeDir);
 
                 ZipFile.ExtractToDirectory(zipPath, runtimeDir);
                 try { File.Delete(zipPath); } catch { }
 
-                // ── STEP 3: Configure python310._pth & Pip ───────────────
-                UpdateUI("3/5: Configuring package paths and Pip...", "Enabling site packages in python310._pth...", 0, ProgressBarStyle.Marquee);
+                // ── STEP 3: Configure python311._pth & Pip ───────────────
+                UpdateUI("3/5: Configuring package paths and Pip...", "Enabling site packages in python311._pth...", 0, ProgressBarStyle.Marquee);
 
                 string[] pthFiles = Directory.GetFiles(runtimeDir, "python*._pth");
                 if (pthFiles.Length > 0)
                 {
                     string pthPath = pthFiles[0];
                     // Configure isolated search paths: runtime, root (..), site-packages and enable site.main()
-                    string pthContent = "python310.zip\r\n.\r\n..\r\nLib\\site-packages\r\nimport site\r\n";
+                    string pthContent = "python311.zip\r\n.\r\n..\r\nLib\\site-packages\r\nimport site\r\n";
                     File.WriteAllText(pthPath, pthContent);
                 }
 
                 string sitePackages = Path.Combine(runtimeDir, "Lib", "site-packages");
                 if (!Directory.Exists(sitePackages)) Directory.CreateDirectory(sitePackages);
 
-                // Pinned pip wheel (hash-verified) instead of the unpinned get-pip.py script.
+                // Pinned pip wheel (hash-verified) instead of an unpinned bootstrap script.
                 // A pip wheel can install itself: python pip.whl/pip install pip.whl
                 string pipWheel = Path.Combine(runtimeDir, SecurityHelper.PipWheelName);
                 UpdateUI("3/5: Downloading Pip package manager...", "Fetching pinned pip wheel from PyPI...", 0, ProgressBarStyle.Marquee);
@@ -510,7 +648,9 @@ namespace GToolboxLauncher
                 if (!SecurityHelper.IsVcRedistInstalled())
                 {
                     UpdateUI("4/5: Installing Microsoft Visual C++ Redistributable...", "Downloading and installing official vc_redist.x64.exe...", 0, ProgressBarStyle.Marquee);
-                    string vcRedistPath = Path.Combine(Path.GetTempPath(), "vc_redist.x64.exe");
+                    string vcTempDir = Path.Combine(Path.GetTempPath(), "gtoolbox-vc-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(vcTempDir);
+                    string vcRedistPath = Path.Combine(vcTempDir, "vc_redist.x64.exe");
                     try
                     {
                         DownloadFileWithProgress("https://aka.ms/vs/17/release/vc_redist.x64.exe", vcRedistPath, "4/5: Installing Microsoft Visual C++ Redistributable...", 24.0);
@@ -528,20 +668,32 @@ namespace GToolboxLauncher
                         }
                         using (Process pVc = Process.Start(psiVc))
                         {
-                            if (pVc != null) pVc.WaitForExit(180000);
+                            if (pVc == null)
+                            {
+                                throw new InvalidOperationException("Failed to launch vc_redist.x64.exe.");
+                            }
+                            if (!pVc.WaitForExit(180000))
+                            {
+                                try { pVc.Kill(); } catch { }
+                                throw new TimeoutException("Microsoft Visual C++ Redistributable installer timed out.");
+                            }
+                            // 0 = success, 1638 = newer version already installed, 3010 = success (reboot recommended)
+                            if (pVc.ExitCode != 0 && pVc.ExitCode != 1638 && pVc.ExitCode != 3010)
+                            {
+                                throw new InvalidOperationException("Microsoft Visual C++ Redistributable installer failed with exit code " + pVc.ExitCode + ".");
+                            }
                         }
                     }
-                    catch { }
                     finally
                     {
-                        try { if (File.Exists(vcRedistPath)) File.Delete(vcRedistPath); } catch { }
+                        try { if (Directory.Exists(vcTempDir)) Directory.Delete(vcTempDir, true); } catch { }
                     }
                 }
 
                 // ── STEP 5: Install Core Dependencies ───────────────────
                 UpdateUI("5/5: Installing core engine packages...", "FastAPI, WebView, Media Tools and dependencies (1-2 min)...", 0, ProgressBarStyle.Marquee);
 
-                // Exact versions with SHA-256 hashes (universal lock covering Windows / Python 3.10).
+                // Exact versions with SHA-256 hashes (universal lock covering Windows / Python 3.11).
                 // opencv / numpy come with the optional AI engines.
                 string desktopLock = Path.Combine(baseDir, "requirements-desktop.lock");
                 RunProcess(pythonExe, "-m pip install --require-hashes -r \"" + desktopLock + "\" --no-warn-script-location --default-timeout 180 --retries 5", runtimeDir);
@@ -552,9 +704,17 @@ namespace GToolboxLauncher
                     RunProcess(pythonExe, "-m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu --no-warn-script-location --prefer-binary --default-timeout 180 --retries 5", runtimeDir);
                     UpdateUI("5/5+: Configuring BasicSR architecture...", "Installing BasicSR components...", 0, ProgressBarStyle.Marquee);
                     RunProcess(pythonExe, "-m pip install basicsr --no-deps --no-warn-script-location --prefer-binary --default-timeout 180", runtimeDir);
-                    UpdateUI("5/5+: Installing AI modules...", "Installing RealESRGAN, Rembg, LaMa, Whisper, Demucs...", 0, ProgressBarStyle.Marquee);
-                    RunProcess(pythonExe, "-m pip install realesrgan rembg simple-lama-inpainting faster-whisper demucs --no-warn-script-location --prefer-binary --default-timeout 180 --retries 5", runtimeDir);
 
+                    string aiReqs = Path.Combine(baseDir, "requirements-ai.txt");
+                    UpdateUI("5/5+: Installing AI modules...", "Installing RealESRGAN, Rembg, LaMa, Whisper, Demucs...", 0, ProgressBarStyle.Marquee);
+                    if (File.Exists(aiReqs))
+                    {
+                        RunProcess(pythonExe, "-m pip install -r \"" + aiReqs + "\" --extra-index-url https://download.pytorch.org/whl/cpu --no-warn-script-location --prefer-binary --default-timeout 180 --retries 5", runtimeDir);
+                    }
+                    else
+                    {
+                        RunProcess(pythonExe, "-m pip install realesrgan rembg simple-lama-inpainting faster-whisper demucs --no-warn-script-location --prefer-binary --default-timeout 180 --retries 5", runtimeDir);
+                    }
                 }
 
                 // ── STEP 6: Finished! ───────────────────────────────────
@@ -587,7 +747,7 @@ namespace GToolboxLauncher
                             DialogResult dr = MessageBox.Show(msg, "G-Toolbox Setup Error", MessageBoxButtons.YesNo, MessageBoxIcon.Error);
                             if (dr == DialogResult.Yes)
                             {
-                                SecurityHelper.RestartAsAdministrator(null);
+                                SecurityHelper.RestartAsAdministrator(launchArgs);
                                 this.DialogResult = DialogResult.Cancel;
                                 this.Close();
                                 return;
@@ -648,17 +808,18 @@ namespace GToolboxLauncher
                     byte[] buffer = new byte[65536];
                     long totalRead = 0;
                     int bytesRead;
-                    long lastUiUpdate = 0;
+                    Stopwatch uiWatch = Stopwatch.StartNew();
+                    long lastUiUpdateMs = -100;
 
                     while ((bytesRead = responseStream.Read(buffer, 0, buffer.Length)) > 0)
                     {
                         fileStream.Write(buffer, 0, bytesRead);
                         totalRead += bytesRead;
 
-                        long now = Environment.TickCount;
-                        if (now - lastUiUpdate > 60 || (totalBytes > 0 && totalRead == totalBytes))
+                        long elapsedMs = uiWatch.ElapsedMilliseconds;
+                        if (elapsedMs - lastUiUpdateMs > 60 || (totalBytes > 0 && totalRead == totalBytes))
                         {
-                            lastUiUpdate = now;
+                            lastUiUpdateMs = elapsedMs;
                             double receivedMb = totalRead / 1048576.0;
                             int pct = totalBytes > 0 ? (int)((totalRead * 100) / totalBytes) : -1;
                             string detail = string.Format("Downloaded: {0:F1} MB / {1:F1} MB{2}",
@@ -674,6 +835,16 @@ namespace GToolboxLauncher
             }
         }
 
+        private static string TailLines(string text, int maxLines)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return "";
+            string[] lines = text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+            int take = Math.Min(lines.Length, maxLines);
+            string[] tail = new string[take];
+            Array.Copy(lines, lines.Length - take, tail, 0, take);
+            return string.Join("\n", tail);
+        }
+
         private void RunProcess(string exe, string args, string workDir)
         {
             ProcessStartInfo psi = new ProcessStartInfo();
@@ -684,19 +855,26 @@ namespace GToolboxLauncher
             psi.CreateNoWindow = true;
             psi.RedirectStandardError = true;
             psi.RedirectStandardOutput = true;
+            psi.StandardOutputEncoding = Encoding.UTF8;
+            psi.StandardErrorEncoding = Encoding.UTF8;
+            psi.EnvironmentVariables["PYTHONUTF8"] = "1";
             psi.WindowStyle = ProcessWindowStyle.Hidden;
 
             using (Process p = new Process())
             {
                 p.StartInfo = psi;
-                System.Text.StringBuilder errBuffer = new System.Text.StringBuilder();
-                System.Text.StringBuilder outBuffer = new System.Text.StringBuilder();
+                object bufferLock = new object();
+                StringBuilder errBuffer = new StringBuilder();
+                StringBuilder outBuffer = new StringBuilder();
 
                 p.OutputDataReceived += (s, e) =>
                 {
                     if (e.Data != null)
                     {
-                        outBuffer.AppendLine(e.Data);
+                        lock (bufferLock)
+                        {
+                            outBuffer.AppendLine(e.Data);
+                        }
                         string line = e.Data.Trim();
                         if (line.Length > 0 && !line.StartsWith("["))
                         {
@@ -710,7 +888,10 @@ namespace GToolboxLauncher
                 {
                     if (e.Data != null)
                     {
-                        errBuffer.AppendLine(e.Data);
+                        lock (bufferLock)
+                        {
+                            errBuffer.AppendLine(e.Data);
+                        }
                         string line = e.Data.Trim();
                         if (line.Length > 0 && !line.StartsWith("["))
                         {
@@ -731,10 +912,30 @@ namespace GToolboxLauncher
                     throw new Exception("Operation timed out (15 min): " + exe);
                 }
 
-                string stderr = errBuffer.ToString();
-                if (p.ExitCode != 0 && !string.IsNullOrEmpty(stderr) && (stderr.Contains("ERROR:") || stderr.Contains("Traceback") || stderr.Contains("Fatal error:")))
+                // Parameterless WaitForExit ensures async stdout/stderr callbacks finish flushing.
+                p.WaitForExit();
+
+                if (p.ExitCode != 0)
                 {
-                    throw new Exception("Process error (code " + p.ExitCode + "):\n" + stderr);
+                    string stderr;
+                    string stdoutTail;
+                    lock (bufferLock)
+                    {
+                        stderr = errBuffer.ToString().Trim();
+                        stdoutTail = TailLines(outBuffer.ToString(), 20).Trim();
+                    }
+
+                    StringBuilder detail = new StringBuilder();
+                    detail.Append("Process error (exit code ").Append(p.ExitCode).Append("):");
+                    if (!string.IsNullOrEmpty(stderr))
+                    {
+                        detail.Append("\n").Append(stderr);
+                    }
+                    if (!string.IsNullOrEmpty(stdoutTail))
+                    {
+                        detail.Append("\n\nOutput tail:\n").Append(stdoutTail);
+                    }
+                    throw new Exception(detail.ToString());
                 }
             }
         }
@@ -762,7 +963,7 @@ namespace GToolboxLauncher
     }
 
     // ═════════════════════════════════════════════════════════════════════════
-    // 3. SPLASH SCREEN FORM (Fast Startup & Readiness Poller)
+    // 3. SPLASH SCREEN FORM (Fast Startup & Asynchronous Readiness Poller)
     // ═════════════════════════════════════════════════════════════════════════
     public class SplashForm : Form
     {
@@ -773,15 +974,23 @@ namespace GToolboxLauncher
         private ProgressBar progressBar;
         private PictureBox picIcon;
         private System.Windows.Forms.Timer pollTimer;
+        private System.Windows.Forms.Timer closeTimer;
         private Process pythonProcess;
         private string baseDir;
+        private string dataDir;
+        private string[] launchArgs;
         private int checkCount = 0;
+        private int isProbing = 0;
+        private volatile bool readyDetected = false;
+        private volatile bool isClosing = false;
         private const int MaxChecks = 150; // ~30 seconds max
 
-        public SplashForm(string directory, Process proc)
+        public SplashForm(string directory, Process proc, string[] args = null)
         {
             this.baseDir = directory;
+            this.dataDir = AppInfo.GetDataDir(directory);
             this.pythonProcess = proc;
+            this.launchArgs = args;
             InitUI();
         }
 
@@ -870,22 +1079,55 @@ namespace GToolboxLauncher
             pollTimer.Start();
         }
 
+        private void ProbePortsInBackground()
+        {
+            try
+            {
+                for (int port = 8000; port <= 8019; port++)
+                {
+                    if (isClosing || readyDetected) return;
+                    try
+                    {
+                        HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/check-update");
+                        req.Proxy = null;
+                        req.Timeout = 200;
+                        req.ReadWriteTimeout = 200;
+                        req.Method = "GET";
+                        using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                        {
+                            if (resp.StatusCode == HttpStatusCode.OK)
+                            {
+                                readyDetected = true;
+                                return;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref isProbing, 0);
+            }
+        }
+
         private void PollTimer_Tick(object sender, EventArgs e)
         {
+            if (isClosing) return;
             checkCount++;
 
             if (pythonProcess != null && pythonProcess.HasExited)
             {
                 pollTimer.Stop();
                 string details = "";
-                string errFile = Path.Combine(baseDir, "desktop_error.log");
+                string errFile = Path.Combine(dataDir, "desktop_error.log");
                 if (File.Exists(errFile))
                 {
                     try { details = "\n\nError Details:\n" + File.ReadAllText(errFile).Trim(); } catch { }
                 }
                 if (string.IsNullOrEmpty(details))
                 {
-                    string logFile = Path.Combine(baseDir, "desktop.log");
+                    string logFile = Path.Combine(dataDir, "desktop.log");
                     if (File.Exists(logFile))
                     {
                         try
@@ -906,7 +1148,7 @@ namespace GToolboxLauncher
                     DialogResult dr = MessageBox.Show("G-Toolbox was blocked by Windows Application Control policies (Smart App Control / c10.dll).\n\nWould you like to restart G-Toolbox as Administrator to resolve this?" + details, "G-Toolbox Security Policy Block", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                     if (dr == DialogResult.Yes)
                     {
-                        SecurityHelper.RestartAsAdministrator(null);
+                        SecurityHelper.RestartAsAdministrator(launchArgs);
                     }
                 }
                 else
@@ -918,34 +1160,17 @@ namespace GToolboxLauncher
                 return;
             }
 
-            string readyFile = Path.Combine(baseDir, ".gtoolbox_ready");
-            bool isReady = false;
-            if (File.Exists(readyFile))
+            string readyFile = Path.Combine(dataDir, ".gtoolbox_ready");
+            bool isReady = readyDetected;
+            if (!isReady && File.Exists(readyFile))
             {
                 try { File.Delete(readyFile); } catch { }
                 isReady = true;
             }
 
-            if (!isReady && checkCount > 4)
+            if (!isReady && checkCount > 4 && Interlocked.CompareExchange(ref isProbing, 1, 0) == 0)
             {
-                for (int port = 8000; port <= 8010; port++)
-                {
-                    try
-                    {
-                        HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/check-update");
-                        req.Timeout = 200;
-                        req.Method = "GET";
-                        using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
-                        {
-                            if (resp.StatusCode == HttpStatusCode.OK)
-                            {
-                                isReady = true;
-                                break;
-                            }
-                        }
-                    }
-                    catch { }
-                }
+                Task.Run((Action)ProbePortsInBackground);
             }
 
             if (isReady)
@@ -953,12 +1178,13 @@ namespace GToolboxLauncher
                 lblStatus.Text = "Loading interface...";
                 pollTimer.Stop();
 
-                System.Windows.Forms.Timer closeTimer = new System.Windows.Forms.Timer();
+                closeTimer = new System.Windows.Forms.Timer();
                 closeTimer.Interval = 750;
                 closeTimer.Tick += (s, ev) =>
                 {
                     closeTimer.Stop();
                     closeTimer.Dispose();
+                    closeTimer = null;
                     this.Close();
                 };
                 closeTimer.Start();
@@ -970,6 +1196,24 @@ namespace GToolboxLauncher
                 pollTimer.Stop();
                 this.Close();
             }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            isClosing = true;
+            if (pollTimer != null)
+            {
+                pollTimer.Stop();
+                pollTimer.Dispose();
+                pollTimer = null;
+            }
+            if (closeTimer != null)
+            {
+                closeTimer.Stop();
+                closeTimer.Dispose();
+                closeTimer = null;
+            }
+            base.OnFormClosing(e);
         }
     }
 
@@ -984,96 +1228,159 @@ namespace GToolboxLauncher
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
-            try
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string mutexId = SecurityHelper.Sha256String(Path.GetFullPath(baseDir).TrimEnd('\\', '/').ToLowerInvariant()).Substring(0, 16);
+            string mutexName = "Local\\GToolboxLauncher_" + mutexId;
+
+            bool createdNew;
+            using (Mutex singleInstanceMutex = new Mutex(true, mutexName, out createdNew))
             {
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                string script = Path.Combine(baseDir, "desktop_app.py");
-
-                // Clean any leftover ready flag and old crash log
-                string readyFile = Path.Combine(baseDir, ".gtoolbox_ready");
-                if (File.Exists(readyFile))
+                if (!createdNew)
                 {
-                    try { File.Delete(readyFile); } catch { }
-                }
-                string oldErr = Path.Combine(baseDir, "desktop_error.log");
-                if (File.Exists(oldErr))
-                {
-                    try { File.Delete(oldErr); } catch { }
-                }
-
-                if (!File.Exists(script))
-                {
-                    MessageBox.Show("desktop_app.py was not found:\n" + script, "G-Toolbox Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show("G-Toolbox is already starting or running from this folder.", "G-Toolbox", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
 
-                // Check for valid Python environment
-                string pythonExe = DetectWorkingPython(baseDir);
-
-                // No blanket elevation: the VC++ installer requests UAC consent on its own.
-
-                // If no working environment is found, launch Setup Wizard!
-                if (string.IsNullOrEmpty(pythonExe))
+                try
                 {
-                    using (SetupForm setup = new SetupForm(baseDir))
+                    string dataDir = AppInfo.GetDataDir(baseDir);
+                    string script = Path.Combine(baseDir, "desktop_app.py");
+
+                    // Clean any leftover ready flag and old crash log
+                    string readyFile = Path.Combine(dataDir, ".gtoolbox_ready");
+                    if (File.Exists(readyFile))
                     {
-                        if (setup.ShowDialog() != DialogResult.OK)
+                        try { File.Delete(readyFile); } catch { }
+                    }
+                    string oldErr = Path.Combine(dataDir, "desktop_error.log");
+                    if (File.Exists(oldErr))
+                    {
+                        try { File.Delete(oldErr); } catch { }
+                    }
+
+                    if (!File.Exists(script))
+                    {
+                        MessageBox.Show("desktop_app.py was not found:\n" + script, "G-Toolbox Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
+
+                    // Check for valid Python environment
+                    string pythonExe = DetectWorkingPython(baseDir);
+
+                    // No blanket elevation: the VC++ installer requests UAC consent on its own.
+
+                    // If no working environment is found, launch Setup Wizard!
+                    if (string.IsNullOrEmpty(pythonExe))
+                    {
+                        using (SetupForm setup = new SetupForm(baseDir, args))
                         {
-                            // User cancelled setup
+                            if (setup.ShowDialog() != DialogResult.OK)
+                            {
+                                // User cancelled setup
+                                return;
+                            }
+                        }
+
+                        // Re-detect python after setup
+                        pythonExe = DetectWorkingPython(baseDir);
+                        if (string.IsNullOrEmpty(pythonExe))
+                        {
+                            MessageBox.Show("Portable Python runtime could not be installed.", "G-Toolbox Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                             return;
                         }
                     }
 
-                    // Re-detect python after setup
-                    pythonExe = DetectWorkingPython(baseDir);
-                    if (string.IsNullOrEmpty(pythonExe))
+                    // Parse and validate CLI flags
+                    bool webMode = false;
+                    bool lanMode = false;
+                    bool noBrowser = false;
+                    int webPort = 8000;
+
+                    for (int i = 0; i < args.Length; i++)
                     {
-                        MessageBox.Show("Portable Python runtime could not be installed.", "G-Toolbox Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        return;
+                        string arg = args[i];
+                        if (arg == "--web" || arg == "-w")
+                        {
+                            webMode = true;
+                        }
+                        else if (arg == "--lan")
+                        {
+                            lanMode = true;
+                        }
+                        else if (arg == "--no-browser")
+                        {
+                            noBrowser = true;
+                        }
+                        else if (arg == "--port" && i + 1 < args.Length)
+                        {
+                            int parsed;
+                            if (int.TryParse(args[i + 1], out parsed) && parsed >= 1 && parsed <= 65535)
+                            {
+                                webPort = parsed;
+                            }
+                            i++;
+                        }
+                        else if (arg.StartsWith("--port=", StringComparison.Ordinal))
+                        {
+                            int parsed;
+                            if (int.TryParse(arg.Substring("--port=".Length), out parsed) && parsed >= 1 && parsed <= 65535)
+                            {
+                                webPort = parsed;
+                            }
+                        }
+                    }
+
+                    List<string> childArgs = new List<string>();
+                    ProcessStartInfo psi = new ProcessStartInfo();
+                    psi.FileName = pythonExe;
+                    psi.WorkingDirectory = baseDir;
+                    psi.UseShellExecute = false;
+                    psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+
+                    if (webMode)
+                    {
+                        // Loopback only unless --lan is passed; keep console visible so web mode is controllable.
+                        childArgs.Add(Path.Combine(baseDir, "main.py"));
+                        childArgs.Add("--port");
+                        childArgs.Add(webPort.ToString());
+                        if (lanMode) childArgs.Add("--lan");
+                        if (noBrowser) childArgs.Add("--no-browser");
+                        psi.CreateNoWindow = false;
+                        psi.WindowStyle = ProcessWindowStyle.Normal;
+                    }
+                    else
+                    {
+                        childArgs.Add(script);
+                        if (lanMode) childArgs.Add("--lan");
+                        if (noBrowser) childArgs.Add("--no-browser");
+                        psi.CreateNoWindow = true;
+                        psi.WindowStyle = ProcessWindowStyle.Hidden;
+                    }
+                    psi.Arguments = SecurityHelper.JoinWindowsArgs(childArgs);
+
+                    using (Process pythonProc = Process.Start(psi))
+                    {
+                        if (pythonProc == null)
+                        {
+                            MessageBox.Show("G-Toolbox could not be started. Check Python runtime environment.", "G-Toolbox", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            return;
+                        }
+
+                        if (!webMode)
+                        {
+                            RegisterStartMenuShortcut(baseDir);
+
+                            using (SplashForm splash = new SplashForm(baseDir, pythonProc, args))
+                            {
+                                Application.Run(splash);
+                            }
+                        }
                     }
                 }
-
-                // Check if web mode requested
-                bool webMode = false;
-                foreach (string arg in args)
+                catch (Exception ex)
                 {
-                    if (arg == "--web" || arg == "-w") webMode = true;
+                    MessageBox.Show("Startup error: " + ex.Message, "G-Toolbox", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
-
-                ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = pythonExe;
-                if (webMode)
-                {
-                    // Loopback only; LAN pairing is opt-in via the app settings (see main.py)
-                    psi.Arguments = "\"" + Path.Combine(baseDir, "main.py") + "\" --port 8000";
-                }
-                else
-                {
-                    psi.Arguments = "\"" + script + "\"";
-                }
-                psi.WorkingDirectory = baseDir;
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                psi.WindowStyle = ProcessWindowStyle.Hidden;
-
-                Process pythonProc = Process.Start(psi);
-                if (pythonProc == null)
-                {
-                    MessageBox.Show("G-Toolbox could not be started. Check Python runtime environment.", "G-Toolbox", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
-
-                if (!webMode)
-                {
-                    RegisterStartMenuShortcut(baseDir);
-
-                    SplashForm splash = new SplashForm(baseDir, pythonProc);
-                    Application.Run(splash);
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Startup error: " + ex.Message, "G-Toolbox", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -1112,12 +1419,17 @@ namespace GToolboxLauncher
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.WindowStyle = ProcessWindowStyle.Hidden;
+                psi.EnvironmentVariables["PYTHONUTF8"] = "1";
 
                 using (Process p = Process.Start(psi))
                 {
                     if (p == null) return false;
-                    p.WaitForExit(4000);
-                    return p.HasExited && p.ExitCode == 0;
+                    if (!p.WaitForExit(20000))
+                    {
+                        try { p.Kill(); } catch { }
+                        return false;
+                    }
+                    return p.ExitCode == 0;
                 }
             }
             catch
@@ -1128,6 +1440,8 @@ namespace GToolboxLauncher
 
         private static void RegisterStartMenuShortcut(string baseDir)
         {
+            object shell = null;
+            object shortcut = null;
             try
             {
                 string programsFolder = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
@@ -1140,8 +1454,8 @@ namespace GToolboxLauncher
                 Type shellType = Type.GetTypeFromProgID("WScript.Shell");
                 if (shellType == null) return;
 
-                object shell = Activator.CreateInstance(shellType);
-                object shortcut = shellType.InvokeMember("CreateShortcut",
+                shell = Activator.CreateInstance(shellType);
+                shortcut = shellType.InvokeMember("CreateShortcut",
                     System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { shortcutPath });
 
                 if (shortcut != null)
@@ -1174,6 +1488,17 @@ namespace GToolboxLauncher
                 catch { }
             }
             catch { }
+            finally
+            {
+                if (shortcut != null)
+                {
+                    try { Marshal.ReleaseComObject(shortcut); } catch { }
+                }
+                if (shell != null)
+                {
+                    try { Marshal.ReleaseComObject(shell); } catch { }
+                }
+            }
         }
     }
 }

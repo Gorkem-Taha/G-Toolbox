@@ -2,15 +2,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Network access to the G-Toolbox server on the local network. File picking
-         and saving use the system pickers, so no storage or camera permissions;
-         QR scanning runs inside Google Play services (no camera permission). -->
+         and saving use the system pickers; QR scanning runs inside Google Play
+         services (no camera permission). Legacy storage permission is requested
+         only on Android 7-9 (API <= 28) for DownloadManager public Downloads. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
-        android:label="G-Toolbox"
+        android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.GToolbox"
@@ -24,7 +29,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
             android:theme="@style/Theme.GToolbox">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

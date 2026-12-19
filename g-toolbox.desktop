@@ -2,7 +2,7 @@
 Name=G-Toolbox
 GenericName=Media and AI Toolkit
 Comment=All-in-One Media & AI Studio
-Exec=AppRun %U
+Exec=AppRun
 Icon=g-toolbox
 Type=Application
 Categories=AudioVideo;Audio;Video;

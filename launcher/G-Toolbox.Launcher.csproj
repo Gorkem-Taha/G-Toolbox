@@ -4,9 +4,14 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
     <AssemblyName>G-Toolbox</AssemblyName>
     <RootNamespace>GToolboxLauncher</RootNamespace>
     <LangVersion>7.3</LangVersion>
+    <Version>4.5.2</Version>
+    <AssemblyVersion>4.5.2.0</AssemblyVersion>
+    <FileVersion>4.5.2.0</FileVersion>
     <ApplicationIcon>../static/favicon.ico</ApplicationIcon>
     <Deterministic>true</Deterministic>
     <Product>G-Toolbox</Product>
