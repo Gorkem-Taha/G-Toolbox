@@ -12,6 +12,16 @@ on:
       - 'templates/**'
       - 'static/**'
       - '.github/workflows/build-appimage.yml'
+  pull_request:
+    paths:
+      - '**.py'
+      - 'requirements*.lock'
+      - 'scripts/build_appimage.sh'
+      - 'packaging/**'
+      - 'g-toolbox.desktop'
+      - 'templates/**'
+      - 'static/**'
+      - '.github/workflows/build-appimage.yml'
   workflow_dispatch:
   workflow_call:
 
@@ -25,7 +35,9 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The same validators as the AppImageHub catalogue test (also Ubuntu 22.04),
       # so the build fails here first if the desktop file or metainfo is rejected.
@@ -45,9 +57,29 @@ jobs:
         run: |
           mkdir -p /tmp/ai && cd /tmp/ai
           ARCH=x86_64 "$GITHUB_WORKSPACE/dist/G-Toolbox-x86_64.AppImage" --appimage-extract >/dev/null
-          XDG_DATA_HOME=/tmp/ai-data ./squashfs-root/AppRun --no-browser &
-          for i in $(seq 1 60); do curl -fs http://127.0.0.1:8000/check-update && break; sleep 1; done
-          curl -fs -o /dev/null http://127.0.0.1:8000/
+          XDG_DATA_HOME=/tmp/ai-data ./squashfs-root/AppRun --no-browser > /tmp/ai/smoke.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          READY=0
+          for i in $(seq 1 60); do
+            if ! kill -0 "$PID" 2>/dev/null; then
+              cat /tmp/ai/smoke.log
+              echo "::error::AppRun exited unexpectedly during smoke test"
+              exit 1
+            fi
+            if curl -fs http://127.0.0.1:8000/check-update >/dev/null; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then
+            cat /tmp/ai/smoke.log
+            echo "::error::Backend did not answer /check-update within 60s"
+            exit 1
+          fi
+          HTTP_CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/)
+          [ "$HTTP_CODE" = "200" ] || { echo "::error::Expected HTTP 200 from /, got $HTTP_CODE"; exit 1; }
           ./squashfs-root/usr/bin/ffmpeg -version | head -1
 
       # Mirrors AppImageHub's test (code/worker.sh): run the AppImage in a firejail
@@ -55,30 +87,39 @@ jobs:
       # window within 30 seconds.
       - name: GUI test (AppImageHub style)
         run: |
+          trap 'kill "${APID:-}" "${ICEWM_PID:-}" "${XVFB_PID:-}" 2>/dev/null || true' EXIT
           Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
+          XVFB_PID=$!
           export DISPLAY=:99
           sleep 2
           icewm >/dev/null 2>&1 &
+          ICEWM_PID=$!
           mkdir -p "$HOME/.local/share/appimagekit" && touch "$HOME/.local/share/appimagekit/no_desktopintegration"
           firejail --quiet --noprofile --net=none --appimage ./dist/G-Toolbox-x86_64.AppImage > gui-test.log 2>&1 &
           APID=$!
-          sleep 10
-          for i in $(seq 1 20); do
-            kill -0 $APID 2>/dev/null || break
+          for i in $(seq 1 30); do
+            if ! kill -0 "$APID" 2>/dev/null; then
+              cat gui-test.log
+              echo "::error::The AppImage exited instead of showing a window"
+              exit 1
+            fi
             timeout 5 xdotool search --onlyvisible --name '^G-Toolbox$' >/dev/null 2>&1 && break
             sleep 1
           done
           sleep 2
           import -window root gui-test.png || true
           cat gui-test.log
-          kill -0 $APID 2>/dev/null || { echo "::error::The AppImage exited instead of showing a window"; exit 1; }
+          kill -0 "$APID" 2>/dev/null || { echo "::error::The AppImage exited instead of showing a window"; exit 1; }
+          if grep -Fq "The server stopped" gui-test.log || grep -Fq "Warning: Backend initialization" gui-test.log; then
+            echo "::error::Backend failed HTTP 200 readiness check or stopped during GUI test"
+            exit 1
+          fi
           # AppImageHub accepts any visible window; require ours (icewm's panels are windows too)
           timeout 5 xdotool search --onlyvisible --name '^G-Toolbox$' getwindowgeometry %@ || { echo "::error::No visible G-Toolbox window"; exit 1; }
-          kill $APID || true
 
       - name: Upload GUI test screenshot
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: G-Toolbox-AppImage-GUI-test
           path: |
@@ -87,11 +128,10 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload AppImage Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: G-Toolbox-Linux-x86_64-AppImage
           path: |
             dist/G-Toolbox-x86_64.AppImage
             dist/G-Toolbox-x86_64.AppImage.zsync
           if-no-files-found: error
-

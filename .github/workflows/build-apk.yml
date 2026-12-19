@@ -3,7 +3,6 @@ name: Build Android APK
 on:
   push:
     branches: [ main ]
-    tags: [ 'v*' ]
     paths:
       - 'android/**'
       - '.github/workflows/build-apk.yml'
@@ -13,6 +12,21 @@ on:
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
   workflow_call:
+    inputs:
+      require_release_signing:
+        description: 'Fail if release keystore secrets are missing instead of falling back to debug APK'
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -24,14 +38,16 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Reject a tampered gradle-wrapper.jar before running it
       - name: Validate Gradle wrapper
-        uses: gradle/actions/wrapper-validation@v4
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -44,7 +60,7 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME"
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
 
-      # Signed release build when the keystore secrets exist, debug build otherwise
+      # Signed release build when all keystore secrets exist; fail hard if release signing is required
       - name: Build and lint
         working-directory: ./android
         env:
@@ -52,22 +68,32 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          REQUIRE_RELEASE_SIGNING: ${{ inputs.require_release_signing }}
         run: |
           mkdir -p ../dist
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
+            (
+              umask 077
+              printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            )
             export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
             ./gradlew assembleRelease lintRelease --stacktrace
             cp app/build/outputs/apk/release/app-release.apk ../dist/G-Toolbox.apk
-            rm -f "$RUNNER_TEMP/release.jks"
+          elif [ "$REQUIRE_RELEASE_SIGNING" = "true" ]; then
+            echo "::error::Release signing is required, but one or more ANDROID_KEYSTORE_* / ANDROID_KEY_* secrets are missing."
+            exit 1
+          elif [ -n "$KEYSTORE_B64" ] || [ -n "$ANDROID_KEYSTORE_PASSWORD" ] || [ -n "$ANDROID_KEY_ALIAS" ] || [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Incomplete Android signing secrets: set all four ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD."
+            exit 1
           else
-            echo "::warning::No release keystore configured; publishing a debug-signed APK."
+            echo "::warning::No release keystore configured; building a debug-signed APK."
             ./gradlew assembleDebug lintDebug --stacktrace
             cp app/build/outputs/apk/debug/app-debug.apk ../dist/G-Toolbox.apk
           fi
 
       - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: G-Toolbox-Android-APK
           path: dist/G-Toolbox.apk

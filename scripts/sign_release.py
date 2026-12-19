@@ -7,14 +7,19 @@ Usage:
 Writes <dir>/SHA256SUMS and <dir>/SHA256SUMS.sig. Upload both to the GitHub
 release together with the files they list; the in-app updater refuses any
 release whose manifest is missing or not signed by the key embedded in
-main.py (UPDATE_PUBLIC_KEY_B64).
+gtoolbox/updates.py (UPDATE_PUBLIC_KEY_B64).
+
+Encrypted private keys are supported: set GTOOLBOX_SIGNING_KEY_PASSWORD in
+the environment or enter the passphrase when prompted.
 
 The private key must never be committed. Back it up offline: if it is lost,
 users can only move to a new key by installing a release manually.
 """
 import argparse
 import base64
+import getpass
 import hashlib
+import os
 import sys
 from pathlib import Path
 
@@ -45,7 +50,13 @@ def main() -> int:
         return 1
 
     manifest = "".join(f"{sha256(p)}  {p.name}\n" for p in files).encode("utf-8")
-    key = serialization.load_pem_private_key(args.key.read_bytes(), password=None)
+    key_bytes = args.key.read_bytes()
+    try:
+        key = serialization.load_pem_private_key(key_bytes, password=None)
+    except TypeError:
+        env_pw = os.environ.get("GTOOLBOX_SIGNING_KEY_PASSWORD")
+        password = env_pw.encode("utf-8") if env_pw else getpass.getpass("Signing key passphrase: ").encode("utf-8")
+        key = serialization.load_pem_private_key(key_bytes, password=password)
     if not isinstance(key, Ed25519PrivateKey):
         print("Key is not an ed25519 private key.", file=sys.stderr)
         return 1

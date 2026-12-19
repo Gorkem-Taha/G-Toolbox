@@ -16,12 +16,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: [ '3.10', '3.11', '3.12' ]
+        python-version: [ '3.11', '3.12' ]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
           cache: 'pip'
@@ -34,10 +36,13 @@ jobs:
         run: pip install --require-hashes -r requirements-dev.lock
 
       - name: Lint (pyflakes)
-        run: python -m pyflakes gtoolbox main.py desktop_app.py tests scripts/sign_release.py
+        run: python -m pyflakes gtoolbox main.py desktop_app.py tests scripts/sign_release.py scripts/build_windows_bundle.py
 
       - name: JavaScript syntax
-        run: node --check static/js/app.js && node --check static/sw.js
+        run: node --check static/js/app.js && node --check static/sw.js && node --check scripts/vendor_fontawesome.mjs && node --check scripts/vendor_fonts.mjs
+
+      - name: Shell syntax
+        run: bash -n scripts/build_appimage.sh scripts/lock_requirements.sh
 
       - name: Tests
         run: python -m pytest -q

@@ -5,8 +5,8 @@ name: Release
 # SHA256SUMS manifest. The in-app updater only installs releases whose SHA256SUMS
 # is signed (SHA256SUMS.sig) with the key embedded in gtoolbox/updates.py:
 #   • with the RELEASE_SIGNING_KEY secret (PEM), CI signs automatically;
-#   • otherwise download SHA256SUMS, run `python scripts/sign_release.py <dir>` locally
-#     and upload SHA256SUMS.sig to the draft before publishing.
+#   • otherwise download the release artifacts, run `python scripts/sign_release.py <dir>`
+#     locally and upload BOTH SHA256SUMS and SHA256SUMS.sig to the draft before publishing.
 
 on:
   push:
@@ -20,7 +20,9 @@ jobs:
   verify-version:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Tag must match gtoolbox/__init__.py
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -34,7 +36,13 @@ jobs:
   apk:
     needs: tests
     uses: ./.github/workflows/build-apk.yml
-    secrets: inherit
+    with:
+      require_release_signing: true
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
   appimage:
     needs: tests
@@ -44,27 +52,36 @@ jobs:
     needs: tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '8.0.x'
       - name: Build launcher and bundle
         run: python3 scripts/build_windows_bundle.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: G-Toolbox-Windows
           path: dist/G-Toolbox-v*-Windows.zip
           if-no-files-found: error
 
   publish:
+    if: startsWith(github.ref, 'refs/tags/')
     needs: [ apk, appimage, windows ]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
 
@@ -73,19 +90,38 @@ jobs:
           mkdir -p release
           find artifacts -type f \( -name '*.zip' -o -name '*.AppImage' -o -name '*.zsync' -o -name '*.apk' \) -exec cp {} release/ \;
           ls -la release
+          for ext in zip AppImage zsync apk; do
+            if ! compgen -G "release/*.$ext" > /dev/null; then
+              echo "::error::Missing expected release artifact (*.$ext) in release/"
+              exit 1
+            fi
+          done
 
       - name: Checksums and signature
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           if [ -n "$RELEASE_SIGNING_KEY" ]; then
-            pip install --quiet --require-hashes -r requirements-dev.lock
-            umask 077; printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
-            python scripts/sign_release.py release --key "$RUNNER_TEMP/key.pem"
-            rm -f "$RUNNER_TEMP/key.pem"
+            python -m venv "$RUNNER_TEMP/sign-venv"
+            "$RUNNER_TEMP/sign-venv/bin/pip" install --quiet --require-hashes -r requirements-dev.lock
+            trap 'rm -f "$RUNNER_TEMP/key.pem"' EXIT
+            (
+              umask 077
+              printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+            )
+            "$RUNNER_TEMP/sign-venv/bin/python" scripts/sign_release.py release --key "$RUNNER_TEMP/key.pem"
           else
-            (cd release && sha256sum * > SHA256SUMS)
-            echo "::warning::RELEASE_SIGNING_KEY not set: SHA256SUMS is unsigned. Sign it locally and upload SHA256SUMS.sig before publishing, or in-app updates will refuse this release."
+            (
+              cd release
+              shopt -s nullglob
+              files=()
+              for f in *; do
+                case "$f" in SHA256SUMS*) continue ;; esac
+                [ -f "$f" ] && files+=("$f")
+              done
+              LC_ALL=C printf '%s\n' "${files[@]}" | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS
+            )
+            echo "::warning::RELEASE_SIGNING_KEY not set: SHA256SUMS is unsigned. Sign locally and upload BOTH SHA256SUMS and SHA256SUMS.sig before publishing, or in-app updates will refuse this release."
           fi
           cat release/SHA256SUMS
 

@@ -4,11 +4,10 @@ uvicorn
 python-multipart
 jinja2
 pydantic
-ffmpeg-python
+cryptography
 yt-dlp
 Pillow
 pyAesCrypt
 pypdf
-aiofiles
 psutil
 certifi

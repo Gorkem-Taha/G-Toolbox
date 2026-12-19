@@ -16,20 +16,31 @@ for the authoritative license text.
 ## Python dependencies
 
 Installed from PyPI at the exact versions in `requirements-*.lock` (core) or on demand
-(`requirements-ai.txt`). Main ones: FastAPI, Starlette, Uvicorn, Pydantic (MIT), Jinja2
-(BSD-3-Clause), Pillow (MIT-CMU), pypdf (BSD-3-Clause), pyAesCrypt (Apache-2.0),
-yt-dlp (Unlicense), ffmpeg-python (Apache-2.0), psutil (BSD-3-Clause), certifi (MPL-2.0),
-pywebview (BSD-3-Clause). AI engines: PyTorch (BSD-3-Clause), Real-ESRGAN (BSD-3-Clause),
-BasicSR (Apache-2.0), rembg (MIT), faster-whisper (MIT), Demucs (MIT),
-simple-lama-inpainting (see its project page).
+(`requirements-ai.txt`):
+
+- **Core:** FastAPI (MIT), Pydantic (MIT), Starlette (BSD-3-Clause), Uvicorn (BSD-3-Clause),
+  Jinja2 (BSD-3-Clause), python-multipart (Apache-2.0), cryptography (Apache-2.0 OR BSD-3-Clause),
+  Pillow (MIT-CMU), pypdf (BSD-3-Clause), pyAesCrypt (Apache-2.0), yt-dlp (Unlicense),
+  psutil (BSD-3-Clause), certifi (MPL-2.0), pywebview (BSD-3-Clause).
+- **AI engines (optional):** PyTorch (BSD-3-Clause), torchvision (BSD-3-Clause), NumPy (BSD-3-Clause),
+  OpenCV (`opencv-python`, Apache-2.0 / MIT), Real-ESRGAN (BSD-3-Clause), BasicSR (Apache-2.0),
+  rembg (MIT), simple-lama-inpainting (Apache-2.0), faster-whisper (MIT), Demucs (MIT).
 
 ## Linux AppImage only
 
 | Component | License |
 | :--- | :--- |
 | [python-build-standalone](https://github.com/astral-sh/python-build-standalone) CPython 3.11 | PSF License plus the licenses of the libraries it links (listed in the distribution) |
-| [FFmpeg](https://ffmpeg.org) static build from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) | **GPL** (this build includes GPL components such as x264). Unmodified; source: ffmpeg.org and the BtbN repository. License copy in `usr/share/licenses/ffmpeg/` inside the AppImage |
+| [FFmpeg](https://ffmpeg.org) static LGPL build from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) | **LGPL-2.1+** (pinned LGPL build without GPL-only components). Unmodified; source: ffmpeg.org and the BtbN repository. License copy in `usr/share/licenses/ffmpeg/` inside the AppImage |
 | [AppImage type2 runtime](https://github.com/AppImage/type2-runtime) | MIT |
+
+## Windows portable runtime (downloaded on first start)
+
+| Component | Source | License |
+| :--- | :--- | :--- |
+| CPython 3.11.9 embeddable package (amd64) | [python.org](https://www.python.org) | PSF License |
+| pip (`get-pip.py`) | [pypa/pip](https://github.com/pypa/pip) | MIT |
+| Microsoft Visual C++ Redistributable (x64, installed on demand when missing) | Microsoft | Microsoft Software License Terms (proprietary) |
 
 ## Model weights (downloaded on demand, never bundled)
 

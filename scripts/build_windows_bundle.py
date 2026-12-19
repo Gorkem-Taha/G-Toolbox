@@ -34,7 +34,8 @@ def version() -> str:
 
 def build_launcher(out_dir: Path) -> Path:
     subprocess.run(["dotnet", "build", str(ROOT / "launcher" / "G-Toolbox.Launcher.csproj"),
-                    "-c", "Release", "-o", str(out_dir), "--nologo"], check=True)
+                    "-c", "Release", "-p:ContinuousIntegrationBuild=true",
+                    "-o", str(out_dir), "--nologo"], check=True)
     return out_dir / "G-Toolbox.exe"
 
 

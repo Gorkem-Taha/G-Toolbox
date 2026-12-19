@@ -1,8 +1,30 @@
 # Auto detect text files and perform LF normalization
 * text=auto
 
-# Windows batch files need CRLF; shell scripts need LF
+# Windows batch files need CRLF; shell scripts and source/config files need LF
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.sh text eol=lf
 gradlew text eol=lf
+*.py text eol=lf
+*.lock text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.xml text eol=lf
+*.txt text eol=lf
+*.md text eol=lf
+
+# Explicit binary files
+*.png binary
+*.ico binary
+*.woff2 binary
+*.jar binary
+*.zip binary
+*.apk binary
+*.AppImage binary
+*.zsync binary

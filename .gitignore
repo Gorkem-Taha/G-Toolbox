@@ -200,3 +200,17 @@ node_modules/
 launcher/bin/
 launcher/obj/
 Releases/
+
+# Local assistant instructions (kept local only)
+CLAUDE.md
+AGENTS.md
+
+# Signing keys, keystores, and build/test artifacts
+*.pem
+!release-signing-key.pub.pem
+*.jks
+*.keystore
+*.p12
+gui-test.png
+*.AppImage
+*.zsync

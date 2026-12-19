@@ -5,7 +5,7 @@
 # Produces a self-contained G-Toolbox-x86_64.AppImage that bundles:
 #   • a relocatable CPython 3.11 (python-build-standalone, SHA-256 pinned)
 #   • the core Python dependencies, hash-locked (requirements-core.lock)
-#   • a static ffmpeg/ffprobe (BtbN, verified against the release checksums)
+#   • a static LGPL ffmpeg/ffprobe (BtbN, SHA-256 pinned)
 # AI engines (torch, rembg, …) are installed on demand from the app into
 # ~/.local/share/g-toolbox/site-packages, since the AppImage itself is read-only.
 #
@@ -31,11 +31,11 @@ APPIMAGETOOL_VERSION="1.9.1"
 APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
 RUNTIME_TAG="20251108"   # AppImage type2 runtime embedded in the output
 RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
-# BtbN only keeps rolling "latest" builds of each release branch, so the hash is
-# checked against that release's published checksums.sha256 instead of pinned.
 GLIBC_FLOOR="2.28"   # newest glibc any bundled ELF file may require
-FFMPEG_ASSET="ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz"
-FFMPEG_BASE="https://github.com/BtbN/FFmpeg-Builds/releases/download/latest"
+FFMPEG_TAG="autobuild-2026-12-18-12-47"
+FFMPEG_ASSET="ffmpeg-n8.1.4-43-gfc652537fd-linux64-lgpl-8.1.tar.xz"
+FFMPEG_URL="https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_TAG}/${FFMPEG_ASSET}"
+FFMPEG_SHA256="ed541c21d5b93e18357e8b445e5f23e1e55981c6ad9ccc69ccde652acd523bbf"
 
 fetch() {  # fetch <url> <dest> [sha256]
   local url="$1" dest="$2" sha="${3:-}"
@@ -79,21 +79,16 @@ PLATFORMS+=(--platform manylinux2014_x86_64 --platform manylinux2010_x86_64 --pl
 "$PY" -m compileall -q "$APP_DIR/usr/python/lib" >/dev/null || true
 
 if [[ "$WITH_FFMPEG" == 1 ]]; then
-  echo "[3/6] Static ffmpeg (${FFMPEG_ASSET})"
-  rm -f "$CACHE_DIR/ffmpeg-checksums.sha256"   # rolling build: never reuse an old checksum list
-  fetch "${FFMPEG_BASE}/checksums.sha256" "$CACHE_DIR/ffmpeg-checksums.sha256"
-  FF_SHA="$(awk -v f="$FFMPEG_ASSET" '$2==f || $2=="*"f {print $1}' "$CACHE_DIR/ffmpeg-checksums.sha256")"
-  [[ -n "$FF_SHA" ]] || { echo "No checksum published for $FFMPEG_ASSET" >&2; exit 1; }
-  rm -f "$CACHE_DIR/$FFMPEG_ASSET"   # rolling build: always fetch the one matching today's checksums
-  fetch "${FFMPEG_BASE}/${FFMPEG_ASSET}" "$CACHE_DIR/$FFMPEG_ASSET" "$FF_SHA"
+  echo "[3/6] Static LGPL ffmpeg (${FFMPEG_ASSET})"
+  fetch "${FFMPEG_URL}" "$CACHE_DIR/$FFMPEG_ASSET" "$FFMPEG_SHA256"
   tar -xJf "$CACHE_DIR/$FFMPEG_ASSET" -C "$BUILD_DIR"
   FF_DIR="$BUILD_DIR/${FFMPEG_ASSET%.tar.xz}"
   install -m 755 "$FF_DIR/bin/ffmpeg" "$FF_DIR/bin/ffprobe" "$APP_DIR/usr/bin/"
   mkdir -p "$APP_DIR/usr/share/licenses/ffmpeg"
   cp "$FF_DIR/LICENSE.txt" "$APP_DIR/usr/share/licenses/ffmpeg/" 2>/dev/null || true
   cat > "$APP_DIR/usr/share/licenses/ffmpeg/README" <<EOF
-This AppImage includes an unmodified static FFmpeg build (GPL) from
-https://github.com/BtbN/FFmpeg-Builds (${FFMPEG_ASSET}).
+This AppImage includes an unmodified static FFmpeg build (LGPL-2.1+) from
+https://github.com/BtbN/FFmpeg-Builds (${FFMPEG_TAG} / ${FFMPEG_ASSET}).
 Corresponding source code: https://github.com/BtbN/FFmpeg-Builds and https://ffmpeg.org
 EOF
   rm -rf "$FF_DIR"
@@ -105,19 +100,19 @@ fi
 # any undefined symbol in a dynamic ELF file must not exceed the floor.
 NEWEST_GLIBC="$(find "$APP_DIR" -type f -print0 | while IFS= read -r -d '' f; do
   [ "$(od -An -tx1 -N4 "$f" 2>/dev/null)" == " 7f 45 4c 46" ] || continue
-  objdump -T "$f" 2>/dev/null | grep '\*UND\*' | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed "s|^|$f |"
-done | sort -k2,2V | tail -n 1)"
+  { objdump -T "$f" 2>/dev/null | grep '\*UND\*' | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' || true; } | awk -v f="$f" '{printf "%s\t%s\n", f, $0}'
+done | sort -t$'\t' -k2,2V | tail -n 1)"
 if [ -n "$NEWEST_GLIBC" ]; then
   NEWEST="${NEWEST_GLIBC##*GLIBC_}"
   if [ "$(printf '%s\n%s\n' "$GLIBC_FLOOR" "$NEWEST" | sort -V | tail -n 1)" != "$GLIBC_FLOOR" ]; then
-    echo "ERROR: ${NEWEST_GLIBC% GLIBC_*} needs glibc $NEWEST (> $GLIBC_FLOOR)" >&2
+    echo "ERROR: ${NEWEST_GLIBC%$'\t'GLIBC_*} needs glibc $NEWEST (> $GLIBC_FLOOR)" >&2
     exit 1
   fi
   echo "    newest glibc required: $NEWEST (floor $GLIBC_FLOOR)"
 fi
 
 echo "[4/6] Application files"
-cp "$ROOT_DIR/main.py" "$ROOT_DIR/desktop_app.py" "$ROOT_DIR/LICENSE" "$APP_DIR/app/"
+cp "$ROOT_DIR/main.py" "$ROOT_DIR/desktop_app.py" "$ROOT_DIR/LICENSE" "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$APP_DIR/app/"
 cp -r "$ROOT_DIR/gtoolbox" "$ROOT_DIR/templates" "$ROOT_DIR/static" "$APP_DIR/app/"
 find "$APP_DIR/app" -name "__pycache__" -type d -prune -exec rm -rf {} +
 rm -f "$APP_DIR/app/static/css/tailwind.input.css"
@@ -130,6 +125,7 @@ cp "$ROOT_DIR/static/icon.png" "$APP_DIR/usr/share/icons/hicolor/64x64/apps/g-to
 ln -sf g-toolbox.png "$APP_DIR/.DirIcon"
 # AppStream metadata (software centres, AppImageHub), version from gtoolbox/__init__.py
 APP_VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$ROOT_DIR/gtoolbox/__init__.py")"
+[[ -n "$APP_VERSION" ]] || { echo "ERROR: Could not extract __version__ from gtoolbox/__init__.py" >&2; exit 1; }
 RELEASE_DATE="$(git -C "$ROOT_DIR" log -1 --format=%cs 2>/dev/null || date -u +%F)"
 mkdir -p "$APP_DIR/usr/share/metainfo"
 sed -e "s/@VERSION@/$APP_VERSION/" -e "s/@DATE@/$RELEASE_DATE/" \
