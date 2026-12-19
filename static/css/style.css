@@ -8,6 +8,7 @@
 
 /* ── CSS Variables ──────────────────────────────────────────── */
 :root {
+    color-scheme: dark;
     --gold: #d4a853;
     --gold-light: #f0d48a;
     --gold-dark: #a07c3a;
@@ -36,6 +37,11 @@ body {
     color: var(--text-primary);
     overflow-x: hidden;
     min-height: 100vh;
+}
+
+select option {
+    background-color: #111118;
+    color: var(--text-primary);
 }
 
 /* ── Scrollbar ──────────────────────────────────────────────── */
@@ -147,6 +153,7 @@ body {
     background: radial-gradient(circle at 50% 50%, rgba(168, 85, 247, 0.06) 0%, transparent 70%);
     opacity: 0;
     transition: opacity 0.5s ease;
+    pointer-events: none;
 }
 
 .drop-zone:hover {
@@ -500,6 +507,7 @@ body {
     background: linear-gradient(135deg, rgba(255, 255, 255, 0.1) 0%, transparent 50%);
     opacity: 0;
     transition: opacity 0.3s ease;
+    pointer-events: none;
 }
 
 .convert-btn:hover:not(:disabled)::before {
@@ -970,6 +978,12 @@ select:focus-visible {
 
 .sidebar-backdrop.hidden {
     display: none;
+}
+
+@media (min-width: 768px) {
+    .sidebar-backdrop {
+        display: none !important;
+    }
 }
 
 @media (max-width: 767px) {

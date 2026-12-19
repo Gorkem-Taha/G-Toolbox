@@ -370,7 +370,7 @@
             </button>
 
             <!-- Section label -->
-            <p class="text-[0.65rem] uppercase tracking-[0.2em] text-gray-600 font-semibold px-3 mb-3"
+            <p class="text-[0.65rem] uppercase tracking-[0.2em] text-gray-400 font-semibold px-3 mb-3"
                 data-i18n="sidebar_tools">Tools</p>
 
             <!-- Nav items -->
@@ -440,7 +440,7 @@
                     <i class="fa-solid fa-arrows-rotate"></i> <span data-i18n="btn_sync_update">🔄 Update System
                         (Sync)</span>
                 </button>
-                <div class="flex items-center gap-2 text-xs text-gray-600 justify-center">
+                <div class="flex items-center gap-2 text-xs text-gray-400 justify-center">
                     <i class="fa-solid fa-shield-halved text-purple-500/60"></i>
                     <span data-i18n="sidebar_footer">All files are processed locally</span>
                 </div>
@@ -551,7 +551,7 @@
                                     class="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-gray-500"></i>
                                 <input type="text" id="search-to" placeholder="Search target format..."
                                     data-i18n="search_format_placeholder"
-                                    class="w-full bg-black/20 border border-white/10 rounded-xl py-3.5 pl-11 pr-4 text-sm text-white focus:outline-none focus:border-amber-500/50 transition-colors placeholder:text-gray-600">
+                                    class="w-full bg-black/20 border border-white/10 rounded-xl py-3.5 pl-11 pr-4 text-sm text-white focus:outline-none focus:border-amber-500/50 transition-colors placeholder:text-gray-400">
                             </div>
                             <div class="overflow-y-auto pr-2 select-none format-list-container custom-scroll grid grid-cols-1 md:grid-cols-2 gap-4"
                                 id="list-convert-to" style="max-height: 400px;">
@@ -742,7 +742,7 @@
             </section>
 
             <!-- ═══ PAGE: BG REMOVER ══════════════════════════════ -->
-            <section class="tool-page flex-1 flex-col items-center justify-center px-10 py-12 hidden"
+            <section class="tool-page flex-1 flex-col items-center justify-start px-6 py-8 overflow-y-auto hidden"
                 id="page-bgremover">
 
                 <!-- Drop Zone -->
@@ -804,7 +804,7 @@
                             <div class="bg-preview-img-wrap checkerboard">
                                 <img id="bg-preview-result" src="" alt="Sonuç" class="hidden" />
                                 <div id="bg-result-placeholder" class="bg-result-placeholder">
-                                    <i class="fa-solid fa-sparkles text-purple-400/30 text-3xl"></i>
+                                    <i class="fa-solid fa-wand-magic-sparkles text-purple-400/30 text-3xl"></i>
                                 </div>
                             </div>
                         </div>
@@ -829,7 +829,7 @@
                 </div>
 
                 <!-- Feature badges -->
-                <div class="flex gap-6 mt-10 text-xs text-gray-600 justify-center">
+                <div class="flex gap-6 mt-10 text-xs text-gray-400 justify-center">
                     <span class="flex items-center gap-2">
                         <i class="fa-solid fa-brain text-purple-500/70"></i> <span data-i18n="badge_ai_powered">AI
                             Powered</span>
@@ -846,7 +846,7 @@
             </section>
 
             <!-- ═══ PAGE: VIDEO DOWNLOADER ══════════════════════════ -->
-            <section class="tool-page flex-1 flex-col items-center justify-center px-10 py-12 hidden"
+            <section class="tool-page flex-1 flex-col items-center justify-start px-6 py-8 overflow-y-auto hidden"
                 id="page-videodownloader">
 
                 <!-- URL Input Card -->
@@ -930,7 +930,7 @@
                 </div>
 
                 <!-- Feature badges -->
-                <div class="flex gap-6 mt-10 text-xs text-gray-600 justify-center">
+                <div class="flex gap-6 mt-10 text-xs text-gray-400 justify-center">
                     <span class="flex items-center gap-2">
                         <i class="fa-solid fa-video text-purple-500/70"></i> <span
                             data-i18n="badge_youtube_support">YouTube Supported</span>
@@ -1006,7 +1006,7 @@
                                 <i class="fa-solid fa-key absolute left-4 top-1/2 -translate-y-1/2 text-gray-500"></i>
                                 <input type="password" id="vault-password" placeholder="Set / enter a secure password"
                                     data-i18n="vault_pwd_placeholder"
-                                    class="w-full bg-black/20 border border-white/10 rounded-xl py-4 pl-12 pr-4 text-white focus:outline-none focus:border-purple-500/50 transition-colors placeholder:text-gray-600">
+                                    class="w-full bg-black/20 border border-white/10 rounded-xl py-4 pl-12 pr-4 text-white focus:outline-none focus:border-purple-500/50 transition-colors placeholder:text-gray-400">
                             </div>
                             <div class="flex gap-4 mt-2">
                                 <button
@@ -1028,7 +1028,7 @@
             </section>
 
             <!-- ═══ PAGE 7: VOCAL SEPARATOR (DEMUCS) ═══════════════ -->
-            <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-separator">
+            <section class="tool-page flex-1 flex-col items-center justify-start px-6 py-8 overflow-y-auto hidden" id="page-separator">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-rose-500/40 transition-colors cursor-pointer"
                         id="drop-zone-separator" role="button" tabindex="0">
@@ -1065,7 +1065,7 @@
             </section>
 
             <!-- ═══ PAGE 8: AI TRANSCRIBER & SUBTITLES ═══════════════ -->
-            <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-transcriber">
+            <section class="tool-page flex-1 flex-col items-center justify-start px-6 py-8 overflow-y-auto hidden" id="page-transcriber">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-cyan-500/40 transition-colors cursor-pointer"
                         id="drop-zone-transcriber" role="button" tabindex="0">
@@ -1124,7 +1124,7 @@
             </section>
 
             <!-- ═══ PAGE 9: EXIF & METADATA CLEANER ═══════════════════ -->
-            <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-metadata">
+            <section class="tool-page flex-1 flex-col items-center justify-start px-6 py-8 overflow-y-auto hidden" id="page-metadata">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-teal-500/40 transition-colors cursor-pointer"
                         id="drop-zone-metadata" role="button" tabindex="0">
@@ -1162,7 +1162,7 @@
             </section>
 
             <!-- ═══ PAGE 10: VIDEO TO GIF / WEBP ═════════════════════ -->
-            <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-animator">
+            <section class="tool-page flex-1 flex-col items-center justify-start px-6 py-8 overflow-y-auto hidden" id="page-animator">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-orange-500/40 transition-colors cursor-pointer"
                         id="drop-zone-animator" role="button" tabindex="0">
@@ -1218,7 +1218,7 @@
             </section>
 
             <!-- ═══ PAGE 11: SUBTITLE BURNER ═════════════════════════ -->
-            <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-subtitles">
+            <section class="tool-page flex-1 flex-col items-center justify-start px-6 py-8 overflow-y-auto hidden" id="page-subtitles">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
                         <!-- Video File Drop Zone -->
@@ -1288,7 +1288,7 @@
             </section>
 
             <!-- ═══ PAGE 12: PDF TOOLKIT ═══════════════════════════════ -->
-            <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-pdftools">
+            <section class="tool-page flex-1 flex-col items-center justify-start px-6 py-8 overflow-y-auto hidden" id="page-pdftools">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <!-- PDF Sub-Mode Tabs -->
                     <div class="flex items-center gap-2 p-1.5 rounded-2xl bg-black/40 border border-white/10 w-full max-w-md justify-between">
@@ -1392,7 +1392,7 @@
             </section>
 
             <!-- ═══ PAGE 13: AUDIO EFFECTS & SPEED ═════════════════════ -->
-            <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-audiofx">
+            <section class="tool-page flex-1 flex-col items-center justify-start px-6 py-8 overflow-y-auto hidden" id="page-audiofx">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-emerald-500/40 transition-colors cursor-pointer"
                         id="drop-zone-audiofx" role="button" tabindex="0">
@@ -1485,7 +1485,7 @@
             </section>
 
             <!-- ═══ PAGE 14: NOISE CLEANER ═════════════════════════════ -->
-            <section class="tool-page flex-1 flex-col items-center justify-start hidden" id="page-noisecleaner">
+            <section class="tool-page flex-1 flex-col items-center justify-start px-6 py-8 overflow-y-auto hidden" id="page-noisecleaner">
                 <div class="w-full max-w-4xl flex flex-col items-center gap-6">
                     <div class="drop-zone w-full p-10 flex flex-col items-center justify-center border-2 border-dashed border-white/10 rounded-3xl bg-black/20 hover:border-sky-500/40 transition-colors cursor-pointer"
                         id="drop-zone-noisecleaner" role="button" tabindex="0">
@@ -1771,7 +1771,11 @@
     <!-- ═══ MOBILE ONBOARDING MODAL (APK / MOBILE APP) ════════════════ -->
     <div id="mobile-onboarding-modal" role="dialog" aria-modal="true" aria-labelledby="mobile-onboard-title" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
         <div class="bg-gray-950 border border-purple-500/40 rounded-3xl max-w-lg w-full p-6 shadow-[0_0_50px_rgba(168,85,247,0.3)] relative text-white">
-            <div class="flex items-center gap-3 mb-4 pb-3 border-b border-white/10">
+            <button type="button" onclick="closeMobileOnboardingModal()" aria-label="Close"
+                class="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white flex items-center justify-center transition-colors">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+            <div class="flex items-center gap-3 mb-4 pb-3 pr-10 border-b border-white/10">
                 <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-purple-600 to-pink-500 text-white flex items-center justify-center text-lg shadow-md">
                     <i class="fa-solid fa-mobile-screen-button"></i>
                 </div>

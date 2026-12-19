@@ -106,6 +106,39 @@ function navigateToServer(raw) {
     return true;
 }
 
+// Copies text to the clipboard, falling back to a hidden textarea + execCommand
+// on plain-HTTP LAN origins where navigator.clipboard is unavailable.
+function copyTextFallback(text) {
+    return new Promise((resolve, reject) => {
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.top = '-9999px';
+            ta.style.left = '-9999px';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            const ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+            if (ok) resolve();
+            else reject(new Error('Copy command failed'));
+        } catch (err) {
+            reject(err);
+        }
+    });
+}
+
+function copyToClipboard(text) {
+    const value = String(text ?? '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        return navigator.clipboard.writeText(value).catch(() => copyTextFallback(value));
+    }
+    return copyTextFallback(value);
+}
+
 const translations = {
     en: {
         app_title: "G-Toolbox | Premium Toolbox",
@@ -446,6 +479,31 @@ const translations = {
         select_split_pages_error: "Please enter page numbers or ranges (e.g. 1-3).",
         select_inspect_img_error: "Please select an image to inspect.",
         copied_to_clipboard: "Copied to clipboard!",
+        copy_failed: "Could not copy to clipboard.",
+        lan_access_disabled_short: "LAN access is off",
+        lan_status_paired: "This device is paired with the host computer.",
+        lan_status_enabled: "LAN access is enabled. This link contains a secret key; share it only with your own devices.",
+        lan_status_disabled: "LAN access is disabled: G-Toolbox is only accessible from this computer.",
+        btn_disable_lan: "Disable LAN access",
+        btn_enable_lan: "Enable LAN access (phone)",
+        lan_enabled_restart: "LAN access enabled. Restart G-Toolbox for it to take effect.",
+        lan_disabled_restart: "LAN access disabled. Restart G-Toolbox for it to take effect.",
+        lan_save_failed: "Could not save setting:",
+        lan_token_rotated: "New pairing key generated. Paired devices must be re-paired.",
+        lan_token_rotate_failed: "Could not rotate key:",
+        conn_redirect_save: "Different device: when saved, you will be redirected to {url}.",
+        conn_connecting_to: "Connecting to {url}...",
+        conn_success_label: "Success:",
+        conn_server_active: "Server is active and responding.",
+        conn_error_label: "Error:",
+        conn_failed_label: "Connection Failed:",
+        conn_unreachable: "Could not reach the server.",
+        onboard_enter_url: "Please enter an address (e.g. http://192.168.1.100:8000)",
+        onboard_redirect_continue: "Different device: when you continue, you will be redirected to {url}.",
+        onboard_server_found: "Success: Computer found and responding!",
+        onboard_conn_failed: "Connection failed. Is G-Toolbox running on your computer?",
+        onboard_local_selected: "Local Device Mode selected.",
+        onboard_pc_connected: "Connected to PC Server.",
         vram_purge_success: "VRAM and models successfully purged!",
         vram_purge_failed: "VRAM purge request failed.",
         download_started_short: "Download started...",
@@ -819,6 +877,31 @@ const translations = {
         select_split_pages_error: "Lütfen çıkarılacak sayfa veya aralıkları girin (Örn: 1-3).",
         select_inspect_img_error: "Lütfen incelenecek bir görsel seçin.",
         copied_to_clipboard: "Metin panoya kopyalandı!",
+        copy_failed: "Panoya kopyalanamadı.",
+        lan_access_disabled_short: "LAN erişimi kapalı",
+        lan_status_paired: "Bu cihaz bilgisayarla eşleştirildi.",
+        lan_status_enabled: "LAN erişimi açık. Bu bağlantı gizli bir anahtar içerir; yalnızca kendi cihazlarınızla paylaşın.",
+        lan_status_disabled: "LAN erişimi kapalı: G-Toolbox yalnızca bu bilgisayardan kullanılabilir.",
+        btn_disable_lan: "LAN erişimini kapat",
+        btn_enable_lan: "LAN erişimini aç (telefon)",
+        lan_enabled_restart: "LAN erişimi açıldı. Etkinleşmesi için G-Toolbox'u yeniden başlatın.",
+        lan_disabled_restart: "LAN erişimi kapatıldı. Etkinleşmesi için G-Toolbox'u yeniden başlatın.",
+        lan_save_failed: "Ayar kaydedilemedi:",
+        lan_token_rotated: "Yeni eşleştirme anahtarı oluşturuldu. Eşleşmiş cihazlar yeniden eşleştirilmeli.",
+        lan_token_rotate_failed: "Anahtar yenilenemedi:",
+        conn_redirect_save: "Farklı bir cihaz: kaydettiğinizde {url} adresine yönlendirileceksiniz.",
+        conn_connecting_to: "Bağlanılıyor: {url}...",
+        conn_success_label: "Başarılı:",
+        conn_server_active: "Sunucu aktif ve yanıt veriyor.",
+        conn_error_label: "Hata:",
+        conn_failed_label: "Bağlantı Başarısız:",
+        conn_unreachable: "Sunucuya erişilemedi.",
+        onboard_enter_url: "Lütfen bir adres girin (Örn: http://192.168.1.100:8000)",
+        onboard_redirect_continue: "Farklı bir cihaz: devam ettiğinizde {url} adresine yönlendirileceksiniz.",
+        onboard_server_found: "Başarılı: Bilgisayar bulundu ve yanıt veriyor!",
+        onboard_conn_failed: "Bağlantı başarısız. Bilgisayarda G-Toolbox açık mı?",
+        onboard_local_selected: "Yerel Cihaz Modu seçildi.",
+        onboard_pc_connected: "PC Sunucusuna bağlanıldı.",
         vram_purge_success: "VRAM ve modeller başarıyla boşaltıldı!",
         vram_purge_failed: "VRAM boşaltma isteği başarısız oldu.",
         download_started_short: "İndirme başlatılıyor...",
@@ -1051,6 +1134,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (sidebarBackdrop) {
         sidebarBackdrop.addEventListener("click", closeMobileSidebar);
     }
+    window.matchMedia('(min-width: 768px)').addEventListener('change', (e) => {
+        if (e.matches) closeMobileSidebar();
+    });
 
     window.closeUpdateModal = function () {
         const modal = document.getElementById("update-modal");
@@ -1077,7 +1163,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         const mobileModalEl = document.getElementById("mobile-onboarding-modal");
         if (mobileModalEl && !mobileModalEl.classList.contains("hidden")) {
-            mobileModalEl.classList.add("hidden");
+            window.closeMobileOnboardingModal();
             return;
         }
         if (appSidebar && appSidebar.classList.contains("mobile-open")) {
@@ -1781,8 +1867,8 @@ document.addEventListener("DOMContentLoaded", () => {
     upscaleOptions.forEach(btn => {
         btn.addEventListener("click", () => {
             upscaleOptions.forEach(b => {
-                b.classList.remove("ring-2", "ring-purple-500", "bg-black/40");
-                b.classList.add("border-white/5", "bg-white/5");
+                b.classList.remove("ring-2", "ring-purple-500", "bg-black/40", "text-white", "border-transparent");
+                b.classList.add("border-white/5", "bg-white/5", "text-gray-300");
                 const icon = b.querySelector("i");
                 if (icon) {
                     icon.classList.remove("text-purple-400");
@@ -1790,8 +1876,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
             });
 
-            btn.classList.add("ring-2", "ring-purple-500", "bg-black/40");
-            btn.classList.remove("border-white/5", "bg-white/5");
+            btn.classList.add("ring-2", "ring-purple-500", "bg-black/40", "text-white", "border-transparent");
+            btn.classList.remove("border-white/5", "bg-white/5", "text-gray-300");
             const btnIcon = btn.querySelector("i");
             if (btnIcon) {
                 btnIcon.classList.add("text-purple-400");
@@ -1806,7 +1892,7 @@ document.addEventListener("DOMContentLoaded", () => {
     upscaleModelOptions.forEach(btn => {
         btn.addEventListener("click", () => {
             upscaleModelOptions.forEach(b => {
-                b.classList.remove("ring-2", "ring-purple-500", "bg-black/40", "text-white");
+                b.classList.remove("ring-2", "ring-purple-500", "bg-black/40", "text-white", "border-transparent");
                 b.classList.add("border-white/5", "bg-white/5", "text-gray-300");
                 const icon = b.querySelector("i");
                 if (icon) {
@@ -1815,7 +1901,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
             });
 
-            btn.classList.add("ring-2", "ring-purple-500", "bg-black/40", "text-white");
+            btn.classList.add("ring-2", "ring-purple-500", "bg-black/40", "text-white", "border-transparent");
             btn.classList.remove("border-white/5", "bg-white/5", "text-gray-300");
             const btnIcon = btn.querySelector("i");
             if (btnIcon) {
@@ -2944,8 +3030,11 @@ document.addEventListener("DOMContentLoaded", () => {
         if (btnCopyTrans) {
             btnCopyTrans.addEventListener("click", () => {
                 if (transPreview.value) {
-                    navigator.clipboard.writeText(transPreview.value);
-                    showToast("info", "📋 " + i18n("copied_to_clipboard"));
+                    copyToClipboard(transPreview.value).then(() => {
+                        showToast("info", "📋 " + i18n("copied_to_clipboard"));
+                    }).catch(() => {
+                        showToast("error", "⚠️ " + i18n("copy_failed"));
+                    });
                 }
             });
         }
@@ -3743,8 +3832,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (btnCopyPdfText && contentPdfText) {
         btnCopyPdfText.addEventListener("click", () => {
-            navigator.clipboard.writeText(contentPdfText.value).then(() => {
+            copyToClipboard(contentPdfText.value).then(() => {
                 showToast("info", "📋 " + i18n("copied_to_clipboard"));
+            }).catch(() => {
+                showToast("error", "⚠️ " + i18n("copy_failed"));
             });
         });
     }
@@ -4097,21 +4188,21 @@ function refreshLanInfo() {
             const enabled = !!data.lan_enabled;
             if (displayEl) {
                 displayEl.textContent = data.pairing_url || data.mobile_url
-                    || (enabled ? window.location.origin : 'LAN erişimi kapalı');
+                    || (enabled ? window.location.origin : i18n('lan_access_disabled_short'));
             }
             if (statusEl) {
                 statusEl.textContent = !IS_HOST_PAGE
-                    ? 'Bu cihaz bilgisayarla eşleştirildi.'
+                    ? i18n('lan_status_paired')
                     : enabled
-                        ? 'LAN erişimi açık. Bu bağlantı gizli bir anahtar içerir; yalnızca kendi cihazlarınızla paylaşın.'
-                        : 'LAN erişimi kapalı: G-Toolbox yalnızca bu bilgisayardan kullanılabilir.';
+                        ? i18n('lan_status_enabled')
+                        : i18n('lan_status_disabled');
             }
             if (toggleBtn && IS_HOST_PAGE) {
                 toggleBtn.classList.remove('hidden');
                 toggleBtn.dataset.enabled = enabled ? '1' : '0';
-                toggleBtn.textContent = enabled ? 'LAN erişimini kapat' : 'LAN erişimini aç (telefon)';
+                toggleBtn.textContent = enabled ? i18n('btn_disable_lan') : i18n('btn_enable_lan');
             }
-            if (rotateBtn && IS_HOST_PAGE && enabled) rotateBtn.classList.remove('hidden');
+            if (rotateBtn) rotateBtn.classList.toggle('hidden', !(IS_HOST_PAGE && enabled));
             renderPairingQr(IS_HOST_PAGE && data.pairing_url ? data.pairing_url : '');
             const androidBtn = document.getElementById('btn-android-server');
             if (androidBtn && window.GToolboxAndroid) androidBtn.classList.remove('hidden');
@@ -4157,21 +4248,21 @@ window.toggleLanAccess = async function() {
     try {
         await postLanAccess({ enabled: enable });
         showToast('info', enable
-            ? 'LAN erişimi açıldı. Etkinleşmesi için G-Toolbox\'u yeniden başlatın.'
-            : 'LAN erişimi kapatıldı. Etkinleşmesi için G-Toolbox\'u yeniden başlatın.');
+            ? i18n('lan_enabled_restart')
+            : i18n('lan_disabled_restart'));
         refreshLanInfo();
     } catch (e) {
-        showToast('error', 'Ayar kaydedilemedi: ' + e.message);
+        showToast('error', `${i18n('lan_save_failed')} ${e.message}`);
     }
 };
 
 window.rotateLanToken = async function() {
     try {
         await postLanAccess({ enabled: true, rotate_token: true });
-        showToast('success', 'Yeni eşleştirme anahtarı oluşturuldu. Eşleşmiş cihazlar yeniden eşleştirilmeli.');
+        showToast('success', i18n('lan_token_rotated'));
         refreshLanInfo();
     } catch (e) {
-        showToast('error', 'Anahtar yenilenemedi: ' + e.message);
+        showToast('error', `${i18n('lan_token_rotate_failed')} ${e.message}`);
     }
 };
 
@@ -4222,32 +4313,38 @@ window.testServerConnection = async function() {
     const parsed = parseServerUrl(inputEl.value) || new URL(window.location.origin);
     const target = parsed.origin;
     if (parsed.origin !== window.location.origin) {
-        msgEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-yellow-400"></span> Farklı bir cihaz: kaydettiğinizde ${escapeHtml(target)} adresine yönlendirileceksiniz.`;
+        msgEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-yellow-400"></span> ${escapeHtml(i18n('conn_redirect_save')).replace('{url}', escapeHtml(target))}`;
         return;
     }
 
-    msgEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-yellow-400 animate-ping"></span> Bağlanılıyor: ${escapeHtml(target)}...`;
+    msgEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-yellow-400 animate-ping"></span> ${escapeHtml(i18n('conn_connecting_to')).replace('{url}', escapeHtml(target))}`;
 
     try {
         const resp = await fetch(`/api/network-info`, { method: 'GET' });
         if (resp.ok) {
-            msgEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-green-400"></span> <span class="text-green-400 font-bold">Başarılı:</span> Sunucu aktif ve yanıt veriyor.`;
+            msgEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-green-400"></span> <span class="text-green-400 font-bold">${escapeHtml(i18n('conn_success_label'))}</span> ${escapeHtml(i18n('conn_server_active'))}`;
         } else {
-            msgEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-red-400"></span> <span class="text-red-400 font-bold">Hata:</span> HTTP ${resp.status}`;
+            msgEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-red-400"></span> <span class="text-red-400 font-bold">${escapeHtml(i18n('conn_error_label'))}</span> HTTP ${resp.status}`;
         }
     } catch (e) {
-        msgEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-red-400"></span> <span class="text-red-400 font-bold">Bağlantı Başarısız:</span> Sunucuya erişilemedi.`;
+        msgEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-red-400"></span> <span class="text-red-400 font-bold">${escapeHtml(i18n('conn_failed_label'))}</span> ${escapeHtml(i18n('conn_unreachable'))}`;
     }
 };
 
 window.copyLanUrl = function() {
     const displayEl = document.getElementById('display-lan-url');
     if (!displayEl) return;
-    navigator.clipboard.writeText(displayEl.textContent.trim()).then(() => {
+    copyToClipboard(displayEl.textContent.trim()).then(() => {
         if (typeof showToast === 'function') {
             showToast("info", "📋 " + i18n("copied_to_clipboard"));
         } else {
-            alert("Bağlantı kopyalandı!");
+            alert(i18n("copied_to_clipboard"));
+        }
+    }).catch(() => {
+        if (typeof showToast === 'function') {
+            showToast("error", "⚠️ " + i18n("copy_failed"));
+        } else {
+            alert(i18n("copy_failed"));
         }
     });
 };
@@ -4416,6 +4513,7 @@ window.deleteInstalledAiModels = async function() {
         btn.classList.add('hidden');
     }
 
+    let deletedOk = false;
     try {
         const res = await fetch(`${getApiBaseUrl()}/api/delete-ai-models`, { method: 'POST' });
         if (!res.ok) {
@@ -4424,6 +4522,7 @@ window.deleteInstalledAiModels = async function() {
         }
         const data = await res.json();
         if (data.success) {
+            deletedOk = true;
             showToast("success", `🗑️ ${i18n('ai_deleted_msg')} (${data.freed_mb} MB)`);
             localStorage.removeItem('gtoolbox_ai_setup_dismissed');
             await window.checkAiIntegrity(true);
@@ -4436,6 +4535,9 @@ window.deleteInstalledAiModels = async function() {
         if (btn) {
             btn.disabled = false;
             btn.innerHTML = `<i class="fa-solid fa-trash-can text-red-400"></i> <span>${escapeHtml(i18n('btn_delete_ai_models'))}</span>`;
+            if (!deletedOk) {
+                btn.classList.remove('hidden');
+            }
         }
     }
 };
@@ -4620,6 +4722,11 @@ window.selectMobileOnboardingOption = function(mode) {
     }
 };
 
+window.closeMobileOnboardingModal = function() {
+    const modal = document.getElementById('mobile-onboarding-modal');
+    if (modal) modal.classList.add('hidden');
+};
+
 window.testOnboardServerConnection = async function() {
     const input = document.getElementById('input-onboard-server-url');
     const msg = document.getElementById('onboard-connection-msg');
@@ -4627,25 +4734,25 @@ window.testOnboardServerConnection = async function() {
 
     const parsed = parseServerUrl(input.value);
     if (!parsed) {
-        msg.innerHTML = '<span class="text-amber-400 font-bold">Lütfen bir adres girin (Örn: http://192.168.1.100:8000)</span>';
+        msg.innerHTML = `<span class="text-amber-400 font-bold">${escapeHtml(i18n('onboard_enter_url'))}</span>`;
         return;
     }
     const target = parsed.origin;
     if (parsed.origin !== window.location.origin) {
-        msg.innerHTML = `<span class="text-yellow-400">Farklı bir cihaz: devam ettiğinizde ${escapeHtml(target)} adresine yönlendirileceksiniz.</span>`;
+        msg.innerHTML = `<span class="text-yellow-400">${escapeHtml(i18n('onboard_redirect_continue')).replace('{url}', escapeHtml(target))}</span>`;
         return;
     }
 
-    msg.innerHTML = `<span class="text-yellow-400">Bağlanılıyor: ${escapeHtml(target)}...</span>`;
+    msg.innerHTML = `<span class="text-yellow-400">${escapeHtml(i18n('conn_connecting_to')).replace('{url}', escapeHtml(target))}</span>`;
     try {
         const r = await fetch(`/api/network-info`);
         if (r.ok) {
-            msg.innerHTML = '<span class="text-green-400 font-bold">✅ Başarılı: Bilgisayar bulundu ve yanıt veriyor!</span>';
+            msg.innerHTML = `<span class="text-green-400 font-bold">✅ ${escapeHtml(i18n('onboard_server_found'))}</span>`;
         } else {
-            msg.innerHTML = `<span class="text-red-400 font-bold">⚠️ Hata: HTTP ${r.status}</span>`;
+            msg.innerHTML = `<span class="text-red-400 font-bold">⚠️ ${escapeHtml(i18n('conn_error_label'))} HTTP ${r.status}</span>`;
         }
     } catch (e) {
-        msg.innerHTML = '<span class="text-red-400 font-bold">❌ Bağlantı Başarısız. Bilgisayarda G-Toolbox.exe açık mı?</span>';
+        msg.innerHTML = `<span class="text-red-400 font-bold">❌ ${escapeHtml(i18n('onboard_conn_failed'))}</span>`;
     }
 };
 
@@ -4654,7 +4761,7 @@ window.applyMobileOnboarding = function() {
     if (selectedMobileOnboardMode === 'local') {
         currentMode = 'local';
         localStorage.setItem('gtoolbox_mode', 'local');
-        showToast("info", "📱 Yerel Cihaz Modu seçildi.");
+        showToast("info", `📱 ${i18n('onboard_local_selected')}`);
     } else {
         currentMode = 'pc';
         localStorage.setItem('gtoolbox_mode', 'pc');
@@ -4662,11 +4769,10 @@ window.applyMobileOnboarding = function() {
         if (input && navigateToServer(input.value)) {
             return;
         }
-        showToast("success", "💻 PC Sunucusuna bağlanıldı.");
+        showToast("success", `💻 ${i18n('onboard_pc_connected')}`);
     }
 
-    const modal = document.getElementById('mobile-onboarding-modal');
-    if (modal) modal.classList.add('hidden');
+    window.closeMobileOnboardingModal();
 };
 
 // ═══ FULLSCREEN CONTROLLER ═══
@@ -4689,16 +4795,6 @@ window.toggleFullscreen = function() {
         console.warn("Fullscreen toggle error:", e);
     }
 };
-
-document.addEventListener("fullscreenchange", () => {
-    const icon = document.getElementById("fullscreen-icon");
-    if (!icon) return;
-    if (document.fullscreenElement) {
-        icon.className = "fa-solid fa-compress text-[11px] text-blue-400";
-    } else {
-        icon.className = "fa-solid fa-expand text-[11px] text-blue-400";
-    }
-});
 
 // Support F11 keyboard shortcut for seamless fullscreen toggle across platforms
 document.addEventListener("keydown", (e) => {
